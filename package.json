@@ -38,6 +38,9 @@
         "app",
         "store"
       ],
+      "optional": [
+        "tools"
+      ],
       "labels": {
         "app": "NTQQ 账号登录",
         "store": "NTQQ 账号登录"

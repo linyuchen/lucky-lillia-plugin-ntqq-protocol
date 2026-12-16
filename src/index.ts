@@ -31,6 +31,7 @@ import { invalidateSupportedProtocolsCache } from './qqProtocol/direct-lib/suppo
 import { bindLoggerFactory, setConfigLogLevel } from './support/logger'
 import { installFFmpegBridge } from './support/utils/ffmpeg'
 import * as NTQQMessaging from './universal'
+import * as NTHarnessTools from './harness'
 
 export const name = 'nt-protocol'
 export const inject = ['config']
@@ -102,6 +103,8 @@ export async function apply(ctx: Context, config: NTProtocolConfig) {
         msgCacheExpire: config.msgCacheExpire!,
       })
       own.plugin(NTQQMessaging)
+      // AI tools for the Harness plugin, only when it is installed (waits for its tools service)
+      own.plugin(NTHarnessTools)
     })
   })
 
