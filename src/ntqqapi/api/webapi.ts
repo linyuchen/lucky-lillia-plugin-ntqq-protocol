@@ -5,6 +5,94 @@ import fs from 'node:fs/promises'
 import { formatYYYYMMDD, getMd5HexFromBuffer, getSha1HexFromBuffer } from '../../support/utils'
 import { fileTypeFromBuffer } from 'file-type'
 import { createThumb } from '../../support/utils/video'
+import { QzoneClient } from '../helper/qzoneClient'
+import type {
+  QzoneAlbumListOptions,
+  QzoneAlbumListResult,
+  QzoneAlbumMediaCommentsOptions,
+  QzoneAlbumMediaListOptions,
+  QzoneAlbumMediaListResult,
+  QzoneApplyVisitOptions,
+  QzoneBlockUserOptions,
+  QzoneCloneAlbumMediaOptions,
+  QzoneCommentAlbumMediaOptions,
+  QzoneCommentFeedOptions,
+  QzoneCommentFeedResult,
+  QzoneCommentRepliesOptions,
+  QzoneCommentRepliesResult,
+  QzoneCreateAlbumOptions,
+  QzoneCreateAlbumResult,
+  QzoneDeleteAlbumMediaCommentOptions,
+  QzoneDeleteAlbumMediaOptions,
+  QzoneDeleteAlbumOptions,
+  QzoneDeleteCommentOptions,
+  QzoneDeleteCommentResult,
+  QzoneDeleteGuestbookOptions,
+  QzoneDeleteMoodOptions,
+  QzoneDeleteMoodResult,
+  QzoneDeleteVisitOptions,
+  QzoneDiskQuotaResult,
+  QzoneEditAlbumMediaOptions,
+  QzoneEditAlbumOptions,
+  QzoneFavFeedOptions,
+  QzoneFeedCommentsOptions,
+  QzoneFeedCommentsResult,
+  QzoneFeedDetailOptions,
+  QzoneFeedDetailResult,
+  QzoneFeedTarget,
+  QzoneFollowFamousOptions,
+  QzoneForwardAlbumOptions,
+  QzoneForwardFeedOptions,
+  QzoneForwardFeedResult,
+  QzoneFriendFeedPageHeadResult,
+  QzoneFriendFeedsOptions,
+  QzoneFriendFeedsResult,
+  QzoneGuestbookListOptions,
+  QzoneGuestbookListResult,
+  QzoneLikeAlbumMediaOptions,
+  QzoneLikeFeedOptions,
+  QzoneLikeFeedResult,
+  QzoneLikeListOptions,
+  QzoneLikeListResult,
+  QzoneMainPageFeedsOptions,
+  QzoneMainPageFeedsResult,
+  QzoneMainPageHeadOptions,
+  QzoneMainPageHeadResult,
+  QzoneMemoryMomentsOptions,
+  QzoneMemoryMomentsResult,
+  QzoneMoveAlbumMediaOptions,
+  QzoneOpResult,
+  QzonePhotoTabOptions,
+  QzonePhotoTabResult,
+  QzonePostGuestbookOptions,
+  QzonePostGuestbookResult,
+  QzonePublishMoodOptions,
+  QzonePublishMoodResult,
+  QzoneRecomFeedsOptions,
+  QzoneRecomFeedsResult,
+  QzoneReplyGuestbookOptions,
+  QzoneSetAlbumTopOptions,
+  QzoneSetFeedRightOptions,
+  QzoneSetFeedTopOptions,
+  QzoneSetSpaceRightListOptions,
+  QzoneSetSpaceRightOptions,
+  QzoneSpaceRightOptions,
+  QzoneSpaceRightResult,
+  QzoneSpecialCareOptions,
+  QzoneTagFeedsOptions,
+  QzoneTagFeedsResult,
+  QzoneUncareOptions,
+  QzoneUploadedImage,
+  QzoneUploadImageOptions,
+  QzoneUserFeedsOptions,
+  QzoneUserFeedsResult,
+  QzoneValidateQAOptions,
+  QzoneVerifyAlbumQuestionOptions,
+  QzoneVisitorsOptions,
+  QzoneVisitorsResult,
+  QzoneVideoTabOptions,
+  QzoneVideoTabResult,
+} from '../types/qzone'
 
 declare module 'cordis' {
   interface Context {
@@ -13,10 +101,13 @@ declare module 'cordis' {
 }
 
 export class NTWebApi extends Service {
-  static inject = ['ntUserApi']
+  static inject = ['ntUserApi', 'qqProtocol']
 
-  constructor(protected ctx: Context) {
+  private readonly qzone: QzoneClient
+
+  constructor(public ctx: Context) {
     super(ctx, 'ntWebApi')
+    this.qzone = new QzoneClient(this)
   }
 
   genBkn(key: string) {
@@ -876,5 +967,241 @@ export class NTWebApi extends Service {
     const requestUrl = 'https://ssl.ptlogin2.qq.com/jump?ptlang=1033&clientuin=' + uin + '&clientkey=' + clientKeyData.clientKey + '&u1=https%3A%2F%2F' + domain + '%2F' + uin + '%2Finfocenter&keyindex=19%27'
     const cookies: { [key: string]: string } = await HttpUtil.getCookies(requestUrl)
     return cookies
+  }
+
+  getQzoneRecomFeeds(options?: QzoneRecomFeedsOptions): Promise<QzoneRecomFeedsResult> {
+    return this.qzone.getRecomFeeds(options)
+  }
+
+  getQzoneFriendFeeds(options?: QzoneFriendFeedsOptions): Promise<QzoneFriendFeedsResult> {
+    return this.qzone.getFriendFeeds(options)
+  }
+
+  getQzoneUserFeeds(options?: QzoneUserFeedsOptions): Promise<QzoneUserFeedsResult> {
+    return this.qzone.getUserFeeds(options)
+  }
+
+  getQzoneMainPageFeeds(options?: QzoneMainPageFeedsOptions): Promise<QzoneMainPageFeedsResult> {
+    return this.qzone.getMainPageFeeds(options)
+  }
+
+  getQzoneMainPageHead(options?: QzoneMainPageHeadOptions): Promise<QzoneMainPageHeadResult> {
+    return this.qzone.getMainPageHead(options)
+  }
+
+  getQzoneFeedDetail(options: QzoneFeedDetailOptions): Promise<QzoneFeedDetailResult> {
+    return this.qzone.getFeedDetail(options)
+  }
+
+  getQzoneFeedComments(options: QzoneFeedCommentsOptions): Promise<QzoneFeedCommentsResult> {
+    return this.qzone.getFeedComments(options)
+  }
+
+  getQzoneCommentReplies(options: QzoneCommentRepliesOptions): Promise<QzoneCommentRepliesResult> {
+    return this.qzone.getCommentReplies(options)
+  }
+
+  likeQzoneFeed(options: QzoneLikeFeedOptions): Promise<QzoneLikeFeedResult> {
+    return this.qzone.likeFeed(options)
+  }
+
+  getQzoneLikeList(options: QzoneLikeListOptions): Promise<QzoneLikeListResult> {
+    return this.qzone.getLikeList(options)
+  }
+
+  commentQzoneFeed(options: QzoneCommentFeedOptions): Promise<QzoneCommentFeedResult> {
+    return this.qzone.commentFeed(options)
+  }
+
+  deleteQzoneComment(options: QzoneDeleteCommentOptions): Promise<QzoneDeleteCommentResult> {
+    return this.qzone.deleteComment(options)
+  }
+
+  uploadQzoneImage(options: QzoneUploadImageOptions): Promise<QzoneUploadedImage> {
+    return this.qzone.uploadImage(options)
+  }
+
+  publishQzoneMood(options: QzonePublishMoodOptions): Promise<QzonePublishMoodResult> {
+    return this.qzone.publishMood(options)
+  }
+
+  deleteQzoneMood(options: QzoneDeleteMoodOptions): Promise<QzoneDeleteMoodResult> {
+    return this.qzone.deleteMood(options)
+  }
+
+  forwardQzoneFeed(options: QzoneForwardFeedOptions): Promise<QzoneForwardFeedResult> {
+    return this.qzone.forwardFeed(options)
+  }
+
+  setQzoneFeedTop(options: QzoneSetFeedTopOptions): Promise<QzoneOpResult> {
+    return this.qzone.setFeedTop(options)
+  }
+
+  setQzoneFeedPrivate(options: QzoneFeedTarget): Promise<QzoneOpResult> {
+    return this.qzone.setFeedPrivate(options)
+  }
+
+  setQzoneFeedRight(options: QzoneSetFeedRightOptions): Promise<QzoneOpResult> {
+    return this.qzone.setFeedRight(options)
+  }
+
+  setQzoneSpecialCare(options: QzoneSpecialCareOptions): Promise<QzoneOpResult> {
+    return this.qzone.setSpecialCare(options)
+  }
+
+  getQzoneAlbumList(options?: QzoneAlbumListOptions): Promise<QzoneAlbumListResult> {
+    return this.qzone.getAlbumList(options)
+  }
+
+  getQzoneAlbumMediaList(options: QzoneAlbumMediaListOptions): Promise<QzoneAlbumMediaListResult> {
+    return this.qzone.getAlbumMediaList(options)
+  }
+
+  createQzoneAlbum(options: QzoneCreateAlbumOptions): Promise<QzoneCreateAlbumResult> {
+    return this.qzone.createAlbum(options)
+  }
+
+  editQzoneAlbum(options: QzoneEditAlbumOptions): Promise<QzoneOpResult> {
+    return this.qzone.editAlbum(options)
+  }
+
+  deleteQzoneAlbum(options: QzoneDeleteAlbumOptions): Promise<QzoneOpResult> {
+    return this.qzone.deleteAlbum(options)
+  }
+
+  deleteQzoneAlbumMedia(options: QzoneDeleteAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.deleteAlbumMedia(options)
+  }
+
+  getQzoneSpaceRight(options?: QzoneSpaceRightOptions): Promise<QzoneSpaceRightResult> {
+    return this.qzone.getSpaceRight(options)
+  }
+
+  setQzoneSpaceRight(options: QzoneSetSpaceRightOptions): Promise<QzoneOpResult> {
+    return this.qzone.setSpaceRight(options)
+  }
+
+  setQzoneSpaceRightList(options: QzoneSetSpaceRightListOptions): Promise<QzoneOpResult> {
+    return this.qzone.setSpaceRightList(options)
+  }
+
+  setQzoneUncare(options: QzoneUncareOptions): Promise<QzoneOpResult> {
+    return this.qzone.setUncare(options)
+  }
+
+  hideQzoneFeed(options: QzoneFeedTarget): Promise<QzoneOpResult> {
+    return this.qzone.hideFeed(options)
+  }
+
+  blockQzoneUser(options: QzoneBlockUserOptions): Promise<QzoneOpResult> {
+    return this.qzone.blockUser(options)
+  }
+
+  followQzoneFamous(options: QzoneFollowFamousOptions): Promise<QzoneOpResult> {
+    return this.qzone.followFamous(options)
+  }
+
+  favQzoneFeed(options: QzoneFavFeedOptions): Promise<QzoneOpResult> {
+    return this.qzone.favFeed(options)
+  }
+
+  applyQzoneVisit(options: QzoneApplyVisitOptions): Promise<QzoneOpResult> {
+    return this.qzone.applyVisit(options)
+  }
+
+  deleteQzoneVisit(options: QzoneDeleteVisitOptions): Promise<QzoneOpResult> {
+    return this.qzone.deleteVisit(options)
+  }
+
+  validateQzoneQA(options: QzoneValidateQAOptions): Promise<QzoneOpResult> {
+    return this.qzone.validateQA(options)
+  }
+
+  openQzone(): Promise<QzoneOpResult> {
+    return this.qzone.openQzone()
+  }
+
+  getQzoneTagFeeds(options: QzoneTagFeedsOptions): Promise<QzoneTagFeedsResult> {
+    return this.qzone.getTagFeeds(options)
+  }
+
+  getQzoneFriendFeedPageHead(attachInfo?: string): Promise<QzoneFriendFeedPageHeadResult> {
+    return this.qzone.getFriendFeedPageHead(attachInfo)
+  }
+
+  getQzoneMemoryMoments(options?: QzoneMemoryMomentsOptions): Promise<QzoneMemoryMomentsResult> {
+    return this.qzone.getMemoryMoments(options)
+  }
+
+  setQzoneAlbumTop(options: QzoneSetAlbumTopOptions): Promise<QzoneOpResult> {
+    return this.qzone.setAlbumTop(options)
+  }
+
+  moveQzoneAlbumMedia(options: QzoneMoveAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.moveAlbumMedia(options)
+  }
+
+  cloneQzoneAlbumMedia(options: QzoneCloneAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.cloneAlbumMedia(options)
+  }
+
+  editQzoneAlbumMedia(options: QzoneEditAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.editAlbumMedia(options)
+  }
+
+  forwardQzoneAlbum(options: QzoneForwardAlbumOptions): Promise<QzoneOpResult> {
+    return this.qzone.forwardAlbum(options)
+  }
+
+  verifyQzoneAlbumQuestion(options: QzoneVerifyAlbumQuestionOptions): Promise<QzoneOpResult> {
+    return this.qzone.verifyAlbumQuestion(options)
+  }
+
+  getQzonePhotoTab(options?: QzonePhotoTabOptions): Promise<QzonePhotoTabResult> {
+    return this.qzone.getPhotoTab(options)
+  }
+
+  getQzoneVideoTab(options?: QzoneVideoTabOptions): Promise<QzoneVideoTabResult> {
+    return this.qzone.getVideoTab(options)
+  }
+
+  getQzoneDiskQuota(): Promise<QzoneDiskQuotaResult> {
+    return this.qzone.getDiskQuota()
+  }
+
+  getQzoneAlbumMediaComments(options: QzoneAlbumMediaCommentsOptions): Promise<QzoneFeedCommentsResult> {
+    return this.qzone.getAlbumMediaComments(options)
+  }
+
+  likeQzoneAlbumMedia(options: QzoneLikeAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.likeAlbumMedia(options)
+  }
+
+  commentQzoneAlbumMedia(options: QzoneCommentAlbumMediaOptions): Promise<QzoneOpResult> {
+    return this.qzone.commentAlbumMedia(options)
+  }
+
+  deleteQzoneAlbumMediaComment(options: QzoneDeleteAlbumMediaCommentOptions): Promise<QzoneOpResult> {
+    return this.qzone.deleteAlbumMediaComment(options)
+  }
+
+  getQzoneGuestbook(options?: QzoneGuestbookListOptions): Promise<QzoneGuestbookListResult> {
+    return this.qzone.getGuestbook(options)
+  }
+
+  postQzoneGuestbook(options: QzonePostGuestbookOptions): Promise<QzonePostGuestbookResult> {
+    return this.qzone.postGuestbook(options)
+  }
+
+  replyQzoneGuestbook(options: QzoneReplyGuestbookOptions): Promise<QzoneOpResult> {
+    return this.qzone.replyGuestbook(options)
+  }
+
+  deleteQzoneGuestbook(options: QzoneDeleteGuestbookOptions): Promise<QzoneOpResult> {
+    return this.qzone.deleteGuestbook(options)
+  }
+
+  getQzoneVisitors(options?: QzoneVisitorsOptions): Promise<QzoneVisitorsResult> {
+    return this.qzone.getVisitors(options)
   }
 }

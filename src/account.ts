@@ -149,6 +149,65 @@ export interface NTQQNative {
     | 'uploadGroupBulletinPic'
     | 'getDaySignedList'
     | 'getCookies'
+    | 'getQzoneRecomFeeds'
+    | 'getQzoneFriendFeeds'
+    | 'getQzoneUserFeeds'
+    | 'getQzoneMainPageFeeds'
+    | 'getQzoneMainPageHead'
+    | 'getQzoneFeedDetail'
+    | 'getQzoneFeedComments'
+    | 'getQzoneCommentReplies'
+    | 'likeQzoneFeed'
+    | 'getQzoneLikeList'
+    | 'commentQzoneFeed'
+    | 'deleteQzoneComment'
+    | 'uploadQzoneImage'
+    | 'publishQzoneMood'
+    | 'deleteQzoneMood'
+    | 'forwardQzoneFeed'
+    | 'setQzoneFeedTop'
+    | 'setQzoneFeedPrivate'
+    | 'setQzoneFeedRight'
+    | 'setQzoneSpecialCare'
+    | 'getQzoneAlbumList'
+    | 'getQzoneAlbumMediaList'
+    | 'createQzoneAlbum'
+    | 'editQzoneAlbum'
+    | 'deleteQzoneAlbum'
+    | 'deleteQzoneAlbumMedia'
+    | 'getQzoneSpaceRight'
+    | 'setQzoneSpaceRight'
+    | 'setQzoneSpaceRightList'
+    | 'setQzoneUncare'
+    | 'hideQzoneFeed'
+    | 'blockQzoneUser'
+    | 'followQzoneFamous'
+    | 'favQzoneFeed'
+    | 'applyQzoneVisit'
+    | 'deleteQzoneVisit'
+    | 'validateQzoneQA'
+    | 'openQzone'
+    | 'getQzoneTagFeeds'
+    | 'getQzoneFriendFeedPageHead'
+    | 'getQzoneMemoryMoments'
+    | 'setQzoneAlbumTop'
+    | 'moveQzoneAlbumMedia'
+    | 'cloneQzoneAlbumMedia'
+    | 'editQzoneAlbumMedia'
+    | 'forwardQzoneAlbum'
+    | 'verifyQzoneAlbumQuestion'
+    | 'getQzonePhotoTab'
+    | 'getQzoneVideoTab'
+    | 'getQzoneDiskQuota'
+    | 'getQzoneAlbumMediaComments'
+    | 'likeQzoneAlbumMedia'
+    | 'commentQzoneAlbumMedia'
+    | 'deleteQzoneAlbumMediaComment'
+    | 'getQzoneGuestbook'
+    | 'postQzoneGuestbook'
+    | 'replyQzoneGuestbook'
+    | 'deleteQzoneGuestbook'
+    | 'getQzoneVisitors'
   >
   readonly system: Pick<NTSystemApi,
     'restart'
@@ -320,7 +379,66 @@ export function createNTQQNative(ctx: Context): NTQQNative {
       'getGroupEssenceList',
       'uploadGroupBulletinPic',
       'getDaySignedList',
-      'getCookies'
+      'getCookies',
+      'getQzoneRecomFeeds',
+      'getQzoneFriendFeeds',
+      'getQzoneUserFeeds',
+      'getQzoneMainPageFeeds',
+      'getQzoneMainPageHead',
+      'getQzoneFeedDetail',
+      'getQzoneFeedComments',
+      'getQzoneCommentReplies',
+      'likeQzoneFeed',
+      'getQzoneLikeList',
+      'commentQzoneFeed',
+      'deleteQzoneComment',
+      'uploadQzoneImage',
+      'publishQzoneMood',
+      'deleteQzoneMood',
+      'forwardQzoneFeed',
+      'setQzoneFeedTop',
+      'setQzoneFeedPrivate',
+      'setQzoneFeedRight',
+      'setQzoneSpecialCare',
+      'getQzoneAlbumList',
+      'getQzoneAlbumMediaList',
+      'createQzoneAlbum',
+      'editQzoneAlbum',
+      'deleteQzoneAlbum',
+      'deleteQzoneAlbumMedia',
+      'getQzoneSpaceRight',
+      'setQzoneSpaceRight',
+      'setQzoneSpaceRightList',
+      'setQzoneUncare',
+      'hideQzoneFeed',
+      'blockQzoneUser',
+      'followQzoneFamous',
+      'favQzoneFeed',
+      'applyQzoneVisit',
+      'deleteQzoneVisit',
+      'validateQzoneQA',
+      'openQzone',
+      'getQzoneTagFeeds',
+      'getQzoneFriendFeedPageHead',
+      'getQzoneMemoryMoments',
+      'setQzoneAlbumTop',
+      'moveQzoneAlbumMedia',
+      'cloneQzoneAlbumMedia',
+      'editQzoneAlbumMedia',
+      'forwardQzoneAlbum',
+      'verifyQzoneAlbumQuestion',
+      'getQzonePhotoTab',
+      'getQzoneVideoTab',
+      'getQzoneDiskQuota',
+      'getQzoneAlbumMediaComments',
+      'likeQzoneAlbumMedia',
+      'commentQzoneAlbumMedia',
+      'deleteQzoneAlbumMediaComment',
+      'getQzoneGuestbook',
+      'postQzoneGuestbook',
+      'replyQzoneGuestbook',
+      'deleteQzoneGuestbook',
+      'getQzoneVisitors'
     ], alive),
     system: bind(() => ctx.ntSystemApi, [
       'restart',
