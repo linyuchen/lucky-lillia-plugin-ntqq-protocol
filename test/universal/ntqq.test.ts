@@ -256,6 +256,16 @@ describe('what the account sends of the cross-platform elements', () => {
     })
   }
 
+  it('starts a quoted reply with its text, not an empty line, also when markdown becomes paragraphs', async () => {
+    const bot = ctx.bots.get('ntqq:123456')!
+    await bot.sendMessage('987654', h('markdown', {}, h.text('你好呀\n第二行')), { quote: '2|987654|42' })
+    await bot.sendMessage('987654', [h('p', {}, '一'), h('p', {}, '二')], { quote: '2|987654|42' })
+    expect(sent()).toEqual([
+      { types: [NT.ElementType.Reply, Text, Text, Text], text: '你好呀\n第二行' },
+      { types: [NT.ElementType.Reply, Text, Text, Text], text: '一\n二' },
+    ])
+  })
+
   it('sends a file and a card as messages of their own', async () => {
     const bot = ctx.bots.get('ntqq:123456')!
     await bot.sendMessage('987654', [h.text('看'), h.file(TXT, { title: 'notes.txt' }), h('ntqq:ark', { data: '{"app":"x"}' })])

@@ -249,7 +249,8 @@ export class MessageEncoder {
         if (!prev.textElement.content.endsWith('\n')) {
           prev.textElement.content += '\n'
         }
-      } else if (prev) {
+      } else if (prev && prev.elementType !== NT.ElementType.Reply) {
+        // A reply shows above the text already: a line break after it is an empty first line
         this.elements.push(SendElement.text('\n'))
       }
       await this.render(children)
