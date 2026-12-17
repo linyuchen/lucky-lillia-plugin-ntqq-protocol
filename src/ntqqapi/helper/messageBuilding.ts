@@ -384,7 +384,7 @@ export class MessageBuilding {
         detail: {
           news: preview.map(e => ({ text: e })),
           resid,
-          source: multiForwardMsgElement.title ?? isGroup ? '群聊的聊天记录' : '聊天记录',
+          source: multiForwardMsgElement.title ?? (isGroup ? '群聊的聊天记录' : '聊天记录'),
           summary: multiForwardMsgElement.summary ?? `查看${multiForwardMsgElement.nodes!.length}条转发消息`,
           uniseq: id,
         }

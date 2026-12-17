@@ -5,7 +5,20 @@ import { Context, Service } from 'cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestApp } from '@luckylillia-dev/plugin-sdk/testing'
 import * as NTHarnessTools from '../../src/harness'
+import { isPrivateAddress } from '../../src/harness/forward'
+import { SendElement } from '../../src/ntqqapi/entities'
 import { ChatType, FriendReqType, GroupMemberRole, GroupNotificationType, RequestState } from '../../src/ntqqapi/types'
+
+// A real message in a forward goes through the OneBot conversion; stood in for here, as it needs the whole account
+vi.mock('../../src/onebot/entities', () => ({
+  OB11Entities: { message: vi.fn(async (_ctx: unknown, msg: { msgSeq: number }) => ({ message: [{ type: 'text', data: { text: `原文${msg.msgSeq}` } }] })) },
+}))
+vi.mock('../../src/onebot/transform/message/outgoing', () => ({
+  transformOutgoingSegments: vi.fn(async (_ctx: unknown, segments: { data: { text: string } }[]) => ({
+    sendElements: segments.map(segment => ({ elementType: 1, textElement: { content: segment.data.text } })),
+    deleteAfterSentFiles: [],
+  })),
+}))
 
 function stub(name: string, methods: Record<string, unknown> = {}) {
   return class extends Service {
@@ -111,8 +124,9 @@ beforeEach(async () => {
     publishQzoneMood: vi.fn(),
     setSelfStatus: vi.fn(),
     setFriendCategory: vi.fn(),
+    sendMessage: vi.fn(),
   }
-  await ctx.plugin(stub('qqProtocol', { selfInfo: { uin: SELF, uid: 'u_self', online: true } }))
+  await ctx.plugin(stub('qqProtocol', { selfInfo: { uin: SELF, uid: 'u_self', nick: 'Lillia', online: true } }))
   await ctx.plugin(stub('ntFriendApi', api))
   await ctx.plugin(stub('ntGroupApi', api))
   await ctx.plugin(stub('ntUserApi', api))
@@ -120,6 +134,7 @@ beforeEach(async () => {
   await ctx.plugin(stub('ntMsgApi', api))
   await ctx.plugin(stub('ntFileApi', api))
   await ctx.plugin(stub('store', api))
+  await ctx.plugin(stub('app', api))
   await ctx.plugin(NTHarnessTools)
 })
 
@@ -140,7 +155,7 @@ describe('Harness tools of the NTQQ account', () => {
     expect(tools.size).toBe(0)
     await provideTools()
     expect([...tools.keys()].sort()).toEqual([
-      'qq_file_url', 'qq_forward_read', 'qq_friend_category_set', 'qq_friend_list', 'qq_friend_remark_set',
+      'qq_file_url', 'qq_forward_read', 'qq_forward_send', 'qq_friend_category_set', 'qq_friend_list', 'qq_friend_remark_set',
       'qq_friend_request_handle', 'qq_friend_requests', 'qq_friends_status', 'qq_group_admin_set', 'qq_group_at_all_remain',
       'qq_group_card_set', 'qq_group_clock_in', 'qq_group_essence', 'qq_group_essence_set', 'qq_group_files', 'qq_group_honor',
       'qq_group_list', 'qq_group_member_info', 'qq_group_mute_all', 'qq_group_notice_delete', 'qq_group_notice_publish',
@@ -432,5 +447,73 @@ describe('Harness tools of the NTQQ account', () => {
     ;(ctx.get('ntFileApi') as any).getFileUrl = vi.fn(async () => ({ retCode: 0, retMsg: '', url: 'https://f/' }))
     expect((await call('qq_file_url', { groupId: 99999, fileId: '/a' }, guest)).isError).toBe(true)
     expect((await call('qq_file_url', { groupId: 99999, fileId: '/a' }, official)).isError).toBeFalsy()
+  })
+
+  it('sends a forward of real messages, keeping who sent them, and of the bot own words, always as the bot', async () => {
+    await provideTools()
+    api.getMsgBySeq.mockImplementation((_peer: string, seq: number) => groupMsg(seq, [{ textElement: { content: 'x' } }]))
+    api.sendMessage.mockImplementation(async () => ({ chatType: ChatType.Group, peerUid: String(GROUP), msgSeq: 99, elements: [{ multiForwardMsgElement: { resId: 'res9' } }] }))
+    const result = await call('qq_forward_send', {
+      nodes: [{ messageId: `${ChatType.Group}|${GROUP}|7` }, { text: '总结：大家同意周五聚餐' }],
+      title: '聚餐讨论',
+    })
+    expect(result.content).toContain(`已向 群 ${GROUP} 发出合并转发，共 2 条。消息 ID：${ChatType.Group}|${GROUP}|99`)
+    const [, peer, [card]] = api.sendMessage.mock.calls[0]
+    expect(peer).toEqual({ chatType: ChatType.Group, peerUid: String(GROUP) })
+    const { nodes, title } = card.multiForwardMsgElement
+    expect(title).toBe('聚餐讨论')
+    expect(nodes[0]).toMatchObject({ senderUin: 11111, senderName: '小A', msgTime: 1_700_000_000, elements: [{ textElement: { content: '原文7' } }] })
+    expect(nodes[1]).toMatchObject({ senderUin: +SELF, senderName: 'Lillia', elements: [{ textElement: { content: '总结：大家同意周五聚餐' } }] })
+    expect(nodes[1].msgSeq).toBe(nodes[0].msgSeq + 1)
+    // a node of its own has no sender to set: whatever the model passes, it is the bot
+    await call('qq_forward_send', { nodes: [{ text: '我是小A', uin: 11111, user_id: 11111, name: '小A', nickname: '小A' }] })
+    expect(api.sendMessage.mock.calls[1][2][0].multiForwardMsgElement.nodes[0]).toMatchObject({ senderUin: +SELF, senderName: 'Lillia' })
+    expect(await call('qq_forward_send', { nodes: [{}] })).toMatchObject({ isError: true, content: expect.stringContaining('第 1 条是空的') })
+    expect(await call('qq_forward_send', { nodes: [{ text: 'a' }], groupId: 1, userId: 2 })).toMatchObject({ isError: true })
+  })
+
+  it('sends pictures of the bot, to a friend when named, and removes the temporary files', async () => {
+    await provideTools()
+    const workspace = await mkdtemp(path.join(tmpdir(), 'nt-harness-test-'))
+    const pic = vi.spyOn(SendElement, 'pic').mockImplementation(async (_ctx, file) => ({ elementType: 2, picElement: { sourcePath: file } }) as never)
+    try {
+      await writeFile(path.join(workspace, 'a.png'), 'png')
+      api.sendMessage.mockImplementation(async () => ({ chatType: ChatType.C2C, peerUid: 'u_11111', msgSeq: 5, elements: [] }))
+      const session = { ...owner.session, workspace }
+      const result = await call('qq_forward_send', { nodes: [{ text: '图', images: ['a.png'] }], userId: 11111 }, { session })
+      expect(result.content).toContain('已向 好友 11111 发出合并转发')
+      expect(api.sendMessage.mock.calls[0][1]).toEqual({ chatType: ChatType.C2C, peerUid: 'u_11111' })
+      const temp = pic.mock.calls[0][1]
+      await expect(import('node:fs/promises').then(fs => fs.stat(temp))).rejects.toThrow()
+    } finally {
+      pic.mockRestore()
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('lets non-owners send to the chat they talk in only, with its messages and public pictures', async () => {
+    await provideTools()
+    const here = `${ChatType.Group}|${GROUP}|7`
+    const send = (args: Record<string, unknown>, context: object = guest) => approval('qq_forward_send', args, context)
+    expect(await send({ nodes: [{ messageId: here }, { text: 'hi', images: ['https://example.com/a.png'] }] })).toBe(false)
+    expect(await send({ nodes: [{ text: 'hi' }], groupId: GROUP })).toBe(false)
+    expect(await send({ nodes: [{ text: 'hi' }], groupId: 99999 })).toBe(true)
+    expect(await send({ nodes: [{ text: 'hi' }], userId: 11111 })).toBe(true)
+    expect(await send({ nodes: [{ messageId: `${ChatType.Group}|99999|7` }] })).toBe(true)
+    expect(await send({ nodes: [{ text: 'hi', images: ['a.png'] }] })).toBe(true)
+    expect(await send({ nodes: [{ text: 'hi', images: ['http://192.168.1.1/a.png'] }] })).toBe(true)
+    expect(await send({ nodes: [{ text: 'hi' }] }, { session: { chat: 'qq:1/OPENID', byOwner: false } })).toBe(true)
+    expect(await send({ nodes: [{ text: 'hi' }] }, guestPrivate)).toBe(false)
+    expect(await send({ nodes: [{ messageId: here }], groupId: 99999 }, owner)).toBe(false)
+    expect(await tool('qq_forward_send').preview!(tool('qq_forward_send').parameters({ nodes: [{ text: '你好' }], groupId: 99999 }), owner))
+      .toContain('向 群 99999 发合并转发')
+  })
+
+  it('knows the addresses of the bot own network', () => {
+    for (const address of ['http://localhost/a', 'http://127.0.0.1/a', 'http://10.0.0.2/a', 'http://172.20.1.1/a', 'http://192.168.0.1/a',
+      'http://169.254.169.254/a', 'http://[::1]/a', 'http://[fd00::1]/a', 'http://nas/a', 'http://printer.local/a', 'not a url']) {
+      expect(isPrivateAddress(address), address).toBe(true)
+    }
+    for (const address of ['https://example.com/a.png', 'http://8.8.8.8/a', 'https://[2001:db8::1]/a']) expect(isPrivateAddress(address), address).toBe(false)
   })
 })
