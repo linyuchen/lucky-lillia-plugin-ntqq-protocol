@@ -100,9 +100,18 @@ export function requireOwner(session: AgentSession) {
 export const ownerOnly = (_: unknown, { session }: ToolContext) => !isOwner(session)
 /** Every call asks, owners' too */
 export const always = () => true
-/** Group reads: free for owners and for the group being talked in */
-export const groupReadNeedsApproval = ({ groupId }: { groupId?: number }, { session }: ToolContext) =>
-  !isOwner(session) && (groupId === undefined ? currentGroup(session) === undefined : groupId !== currentGroup(session))
+/**
+ * The group a group read is for, with no approval. Talking in a QQ group, a non-owner reads that group only, owners
+ * any group of the bot. A chat with no QQ group to stay in (an official bot's group, known by an openid; a private
+ * chat) lets anyone name a group of the bot
+ */
+export function readableGroup(session: AgentSession, groupId?: number): number {
+  const current = currentGroup(session)
+  if (isOwner(session) || current === undefined) return groupOf(session, groupId)
+  if (groupId !== undefined && groupId !== current) throw new Error(`非主人在 QQ 群里只能查询当前群 ${current}；查询其他群需要主人来问`)
+  return current
+}
+
 /** Reads of one message: free for owners and for messages of the group being talked in */
 export const messageReadNeedsApproval = ({ messageId }: { messageId?: string }, { session }: ToolContext) => {
   if (isOwner(session)) return false

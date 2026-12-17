@@ -3,8 +3,8 @@ import { SendElement } from '../ntqqapi/entities'
 import { ChatType, type RawMessage } from '../ntqqapi/types'
 import { decodeMessageId } from '../universal/utils'
 import {
-  type AgentSession, type Kit, type ToolContext, chatChannel, clip, currentGroup, fail, groupIdParam, groupOf, groupReadNeedsApproval,
-  limitParam, messageIdParam, messageReadNeedsApproval, ok, ownerOnly, paged, rawText, time, UNTRUSTED,
+  type AgentSession, type Kit, type ToolContext, chatChannel, clip, currentGroup, fail, groupIdParam, groupOf,
+  limitParam, messageIdParam, readableGroup, messageReadNeedsApproval, ok, ownerOnly, paged, rawText, time, UNTRUSTED,
 } from './shared'
 
 // What the model cannot see in a message by itself: forwarded messages, voice, text in pictures, files; and the
@@ -108,7 +108,7 @@ export function apply({ ctx, register, as, message, uidOf, imageFile }: Kit) {
   register({
     name: 'qq_file_url',
     description: '取 QQ 文件的下载地址（有时效），可以再用网页工具读取。给 messageId（含文件、视频或语音的消息），'
-      + '或 groupId + fileId（qq_group_files 列出的文件 ID）。非主人只能直接取当前群的文件。',
+      + '或 groupId + fileId（qq_group_files 列出的文件 ID）。群文件在 QQ 群里非主人只能取当前群的，主人可取任何群的。',
     parameters: Schema.object({
       messageId: Schema.string().description('含文件、视频或语音的消息 ID'),
       groupId: groupIdParam,
@@ -116,11 +116,11 @@ export function apply({ ctx, register, as, message, uidOf, imageFile }: Kit) {
     }),
     readonly: true,
     policy: 'ask',
-    needsApproval: (args: { messageId?: string; groupId?: number }, call: ToolContext) =>
-      args.messageId ? messageReadNeedsApproval(args, call) : groupReadNeedsApproval(args, call),
+    // A group file: the current group for anyone, any group for owners (see readableGroup); a message's file as other message reads
+    needsApproval: (args: { messageId?: string }, call: ToolContext) => args.messageId ? messageReadNeedsApproval(args, call) : false,
     async execute({ messageId, groupId, fileId }, { session }) {
       if (fileId?.trim()) {
-        const group = groupOf(session, groupId)
+        const group = readableGroup(session, groupId)
         const result = await ctx.ntFileApi.getFileUrl(fileId.trim(), true, String(group))
         if (result.retCode !== 0 || !result.url) return fail(`取下载地址失败：${result.retMsg}`)
         return ok(`群 ${group} 文件 ${fileId} 的下载地址：\n${result.url}`)

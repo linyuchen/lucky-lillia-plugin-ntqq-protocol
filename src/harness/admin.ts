@@ -1,7 +1,7 @@
 import Schema from 'schemastery'
 import { FriendReqType, GroupNotificationType, RequestState } from '../ntqqapi/types'
 import {
-  type Kit, clip, currentGroup, fail, groupIdParam, groupOf, groupReadNeedsApproval, limitParam, ok, ownerOnly, time,
+  type Kit, clip, currentGroup, fail, groupIdParam, groupOf, readableGroup, limitParam, ok, ownerOnly, time,
   UNTRUSTED,
 } from './shared'
 
@@ -254,13 +254,11 @@ export function apply({ ctx, register, as, uidOf, uinOf }: Kit) {
 
   register({
     name: 'qq_group_at_all_remain',
-    description: '看机器人今天在群里还能 @全体成员 几次。非主人只能直接看当前群。',
+    description: '看机器人今天在群里还能 @全体成员 几次。在 QQ 群里非主人只能看当前群，主人可看任何群。',
     parameters: Schema.object({ groupId: groupIdParam }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const result = await ctx.ntGroupApi.getGroupRemainAtTimes(group)
       if (!result.canAtAll) return ok(`机器人在群 ${group} 不能 @全体成员${result.canNotAtAllMsg ? `：${result.canNotAtAllMsg}` : ''}`)
       return ok(`机器人今天在群 ${group} 还能 @全体成员 ${result.remainAtAllCountForUin} 次（全群还剩 ${result.remainAtAllCountForGroup} 次）`)

@@ -1,5 +1,5 @@
 import Schema from 'schemastery'
-import { type Kit, currentGroup, fail, groupIdParam, groupOf, groupReadNeedsApproval, limitParam, ok, ownerOnly, paged, time } from './shared'
+import { type Kit, currentGroup, fail, groupIdParam, groupOf, readableGroup, limitParam, ok, ownerOnly, paged, time } from './shared'
 
 /** Online states of `getFriendsStatus` / `setSelfStatus` */
 export const STATUS: Record<number, string> = { 10: '在线', 30: '离开', 40: '隐身', 50: '忙碌', 60: 'Q我吧', 70: '请勿打扰' }
@@ -23,13 +23,11 @@ export function apply({ ctx, register, as, selfUin, uinOf }: Kit) {
 
   register({
     name: 'qq_group_signed_list',
-    description: '看今天在群里打卡的人（名次、群名片、时间）。非主人只能直接看当前群。',
+    description: '看今天在群里打卡的人（名次、群名片、时间）。在 QQ 群里非主人只能看当前群，主人可看任何群。',
     parameters: Schema.object({ groupId: groupIdParam }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const result = await ctx.ntWebApi.getDaySignedList(group)
       if (result.retCode !== 0 || (result.response.ret && result.response.ret.code !== '0')) {
         return fail(`读取打卡列表失败：${result.response.ret?.msg ?? result.retCode}`)
@@ -43,16 +41,14 @@ export function apply({ ctx, register, as, selfUin, uinOf }: Kit) {
 
   register({
     name: 'qq_group_honor',
-    description: '看群荣誉：龙王（talkative）、群聊之火（performer）、群聊炽焰（legend）、快乐源泉（emotion）。type 省略看全部。非主人只能直接看当前群。',
+    description: '看群荣誉：龙王（talkative）、群聊之火（performer）、群聊炽焰（legend）、快乐源泉（emotion）。type 省略看全部。在 QQ 群里非主人只能看当前群，主人可看任何群。',
     parameters: Schema.object({
       groupId: groupIdParam,
       type: Schema.union(['all', 'talkative', 'performer', 'legend', 'emotion']).default('all').description('荣誉类型'),
     }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId, type = 'all' }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const pSkey = (await ctx.ntUserApi.getPSkey(['qun.qq.com'])).get('qun.qq.com')
       if (!pSkey) return fail('取不到群网页登录凭证')
       const want = (name: string) => type === 'all' || type === name

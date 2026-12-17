@@ -172,17 +172,11 @@ describe('Harness tools of the NTQQ account', () => {
     // public profiles are free for anyone
     expect(await approval('qq_user_info', { userId: 1 }, guest)).toBe(false)
     expect(await approval('qzone_profile', {}, guest)).toBe(false)
-    // group reads: free in the group being talked in, approval for another one or outside groups
-    expect(await approval('qq_group_essence', {}, guest)).toBe(false)
-    expect(await approval('qq_group_essence', {}, guestPerUser)).toBe(false)
-    expect(await approval('qq_group_essence', { groupId: GROUP }, guest)).toBe(false)
-    expect(await approval('qq_group_essence', { groupId: GROUP }, guestPerUser)).toBe(false)
-    expect(await approval('qq_group_essence', { groupId: 99999 }, guest)).toBe(true)
-    expect(await approval('qq_group_essence', { groupId: 99999 }, guestPerUser)).toBe(true)
-    expect(await approval('qq_group_essence', { groupId: GROUP }, guestPrivate)).toBe(true)
-    // group notices are for anyone, in any group
-    expect(await approval('qq_group_notices', { groupId: 99999 }, guest)).toBe(false)
-    expect(await approval('qq_group_notices', { groupId: GROUP }, { session: { chat: 'qq:1/480C173D2727AC8A8CD04AC0971F1656', byOwner: false } })).toBe(false)
+    // group reads never ask (see 'keeps non-owners in a QQ group to it')
+    for (const name of ['qq_group_essence', 'qq_group_files', 'qq_group_member_info', 'qq_group_honor', 'qq_group_signed_list', 'qq_group_at_all_remain', 'qq_group_notices']) {
+      expect(await approval(name, { groupId: 99999 }, guest), name).toBe(false)
+    }
+    expect(await approval('qq_file_url', { groupId: 99999, fileId: 'x' }, guest)).toBe(false)
     expect(await approval('qq_group_member_info', { groupId: 99999 }, owner)).toBe(false)
   })
 
@@ -288,8 +282,6 @@ describe('Harness tools of the NTQQ account', () => {
     expect(await approval('qq_forward_read', { resId: 'r' }, guest)).toBe(true)
     expect(await approval('qq_forward_read', { resId: 'r' }, owner)).toBe(false)
     expect(await approval('qq_image_ocr', { url: 'https://a/b.png' }, guest)).toBe(false)
-    expect(await approval('qq_file_url', { fileId: 'x' }, guest)).toBe(false)
-    expect(await approval('qq_file_url', { fileId: 'x', groupId: 99999 }, guest)).toBe(true)
     expect(await approval('qq_group_request_handle', { seq: 1, approve: true }, guest)).toBe(true)
     expect(await approval('qq_group_request_handle', { seq: 1, approve: true }, owner)).toBe(false)
   })
@@ -415,5 +407,30 @@ describe('Harness tools of the NTQQ account', () => {
     expect((await call('qq_friend_category_set', { userId: 22222, categoryId: 1 })).content).toContain('分组「朋友」')
     expect(api.setFriendCategory).toHaveBeenCalledWith('u_22222', 1)
     expect(await call('qq_friend_category_set', { userId: 22222, categoryId: 9 })).toMatchObject({ isError: true })
+  })
+
+  it('keeps non-owners in a QQ group to it, and lets anyone name a group where there is none to stay in', async () => {
+    await provideTools()
+    const essence = { retcode: 0, retmsg: '', data: { msg_list: [], is_end: true } }
+    const official = { session: { chat: 'qq:1905402647/480C173D2727AC8A8CD04AC0971F1656', byOwner: false, userId: 'OPENID' } }
+    const offEssence = async (args: Record<string, unknown>, context: object) => call('qq_group_essence', args, context)
+    ;(ctx.get('ntWebApi') as any).getGroupEssenceList = vi.fn(async () => essence)
+    const essenceApi = (ctx.get('ntWebApi') as any).getGroupEssenceList
+    expect((await offEssence({}, guest)).isError).toBeFalsy()
+    expect(essenceApi).toHaveBeenLastCalledWith(GROUP, 0, 20)
+    const crossing = await offEssence({ groupId: 99999 }, guest)
+    expect(crossing).toMatchObject({ isError: true, content: expect.stringContaining('只能查询当前群 20000') })
+    expect((await offEssence({ groupId: 99999 }, guestPerUser)).isError).toBe(true)
+    expect((await offEssence({ groupId: 99999 }, owner)).isError).toBeFalsy()
+    expect(essenceApi).toHaveBeenLastCalledWith(99999, 0, 20)
+    // an official bot's group (an openid) or a private chat has no QQ group to stay in: name one
+    expect((await offEssence({ groupId: 99999 }, official)).isError).toBeFalsy()
+    expect(essenceApi).toHaveBeenLastCalledWith(99999, 0, 20)
+    expect((await offEssence({ groupId: 88888 }, guestPrivate)).isError).toBeFalsy()
+    expect((await offEssence({}, official))).toMatchObject({ isError: true, content: expect.stringContaining('请提供 groupId') })
+    // a group file follows the same rule
+    ;(ctx.get('ntFileApi') as any).getFileUrl = vi.fn(async () => ({ retCode: 0, retMsg: '', url: 'https://f/' }))
+    expect((await call('qq_file_url', { groupId: 99999, fileId: '/a' }, guest)).isError).toBe(true)
+    expect((await call('qq_file_url', { groupId: 99999, fileId: '/a' }, official)).isError).toBeFalsy()
   })
 })

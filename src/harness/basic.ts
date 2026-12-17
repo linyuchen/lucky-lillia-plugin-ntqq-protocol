@@ -3,7 +3,7 @@ import { ChatType } from '../ntqqapi/types'
 import { decodeMessageId } from '../universal/utils'
 import {
   type AgentSession, type Kit, clip, currentGroup, decodeEntities, errorText, fail, GENDER, groupIdParam, groupOf,
-  groupReadNeedsApproval, isOwner, keyword, ok, ownerOnly, paged, ROLE, time, UNTRUSTED,
+  readableGroup, isOwner, keyword, ok, ownerOnly, paged, ROLE, time, UNTRUSTED,
 } from './shared'
 
 // Friends, groups, members, notices, essence and files; pokes, profile likes, group cards and essence messages
@@ -82,7 +82,7 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
 
   register({
     name: 'qq_group_member_info',
-    description: '查看群成员：给 userId 看一个人的群名片、头衔、等级、身份、入群和最后发言时间；不给则按 keyword 搜成员列表。非主人只能直接查当前群，查其他群需主人批准。',
+    description: '查看群成员：给 userId 看一个人的群名片、头衔、等级、身份、入群和最后发言时间；不给则按 keyword 搜成员列表。在 QQ 群里非主人只能查当前群，主人可查任何群。',
     parameters: Schema.object({
       groupId: groupIdParam,
       userId: Schema.natural().description('成员 QQ 号；省略则列出成员'),
@@ -91,10 +91,8 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
       limit: Schema.natural().min(1).max(100).default(30).description('列成员时最多返回几条'),
     }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId, userId, keyword, offset = 0, limit = 30 }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const describe = (member: { uin: number; nick: string; cardName: string; specialTitle: string; level: number; role: number; joinedAt: number; lastSpokeAt: number; shutupExpireTime: number }) =>
         `${member.uin} ${member.cardName || member.nick}${member.cardName ? `（昵称 ${member.nick}）` : ''} ${ROLE[member.role] ?? '成员'}`
         + `${member.specialTitle ? `，头衔「${member.specialTitle}」` : ''}，等级 ${member.level}`
@@ -139,17 +137,15 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
 
   register({
     name: 'qq_group_essence',
-    description: '读取群精华消息列表（发送者、内容、设精华的人和时间）。非主人只能直接读当前群，读其他群需主人批准。',
+    description: '读取群精华消息列表（发送者、内容、设精华的人和时间）。在 QQ 群里非主人只能读当前群，主人可读任何群。',
     parameters: Schema.object({
       groupId: groupIdParam,
       page: Schema.natural().default(0).description('页码，从 0 开始'),
       pageSize: Schema.natural().min(1).max(50).default(20).description('每页几条'),
     }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId, page = 0, pageSize = 20 }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const result = await ctx.ntWebApi.getGroupEssenceList(group, page, pageSize)
       if (result.retcode !== 0) return fail(`读取群精华失败：${result.retmsg}`)
       const list = result.data.msg_list ?? []
@@ -165,7 +161,7 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
 
   register({
     name: 'qq_group_files',
-    description: '列出群文件（文件夹、文件名、文件 ID、大小、上传者、时间）。文件 ID 可交给 qq_file_url 取下载地址。folderId 用返回里的文件夹 ID 进入子文件夹，默认根目录。非主人只能直接看当前群，看其他群需主人批准。',
+    description: '列出群文件（文件夹、文件名、文件 ID、大小、上传者、时间）。文件 ID 可交给 qq_file_url 取下载地址。folderId 用返回里的文件夹 ID 进入子文件夹，默认根目录。在 QQ 群里非主人只能看当前群，主人可看任何群。',
     parameters: Schema.object({
       groupId: groupIdParam,
       folderId: Schema.string().default('/').description('文件夹 ID，根目录为 /'),
@@ -173,10 +169,8 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
       limit: Schema.natural().min(1).max(100).default(50).description('最多返回几条'),
     }),
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId, folderId = '/', offset = 0, limit = 50 }, { session }) {
-      const group = groupOf(session, groupId)
+      const group = readableGroup(session, groupId)
       const result = await ctx.ntGroupApi.getGroupFileList(group, folderId || '/', offset, limit)
       if (result.retCode !== 0) return fail(`读取群文件失败：${result.clientWording || result.retMsg}`)
       const size = (bytes: number) => bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)}G` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)}M` : `${Math.ceil(bytes / 1024)}K`
