@@ -1,8 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { Context, Service } from 'cordis'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestApp } from '@luckylillia-dev/plugin-sdk/testing'
 import * as NTHarnessTools from '../../src/harness'
-import { ChatType, GroupMemberRole } from '../../src/ntqqapi/types'
+import { ChatType, FriendReqType, GroupMemberRole, GroupNotificationType, RequestState } from '../../src/ntqqapi/types'
 
 function stub(name: string, methods: Record<string, unknown> = {}) {
   return class extends Service {
@@ -26,7 +29,9 @@ interface Tool {
 const SELF = '10000'
 const GROUP = 20000
 const owner = { session: { chat: `ntqq:${SELF}/${GROUP}`, byOwner: true, userId: '1' } }
+const ownerPerUser = { session: { chat: `ntqq:${SELF}/${GROUP}#u:1`, byOwner: true, userId: '1' } }
 const guest = { session: { chat: `ntqq:${SELF}/${GROUP}`, byOwner: false, userId: '2' } }
+const guestPerUser = { session: { chat: `ntqq:${SELF}/${GROUP}#u:2`, byOwner: false, userId: '2' } }
 const guestPrivate = { session: { chat: `ntqq:${SELF}/private:2`, byOwner: false, userId: '2' } }
 const oldHarness = { session: { chat: `ntqq:${SELF}/${GROUP}` } }
 
@@ -64,9 +69,9 @@ beforeEach(async () => {
   api = {
     getFriends: vi.fn(async () => ({ friends: [
       { uin: 10000, nick: 'Me', remark: '', categoryName: '', isSelf: true },
-      { uin: 11111, nick: 'Alice', remark: '同学', categoryName: '朋友', isSelf: false },
-      { uin: 22222, nick: 'Bob', remark: '', categoryName: '', isSelf: false },
-    ], categories: new Map() })),
+      { uin: 11111, uid: 'u_11111', nick: 'Alice', remark: '同学', categoryId: 1, categoryName: '朋友', isSelf: false },
+      { uin: 22222, uid: 'u_22222', nick: 'Bob', remark: '', categoryId: 0, categoryName: '', isSelf: false },
+    ], categories: new Map([[0, { categoryId: 0, categoryName: '我的好友', categoryMemberCount: 1, categorySortId: 0 }], [1, { categoryId: 1, categoryName: '朋友', categoryMemberCount: 1, categorySortId: 1 }]]) })),
     getGroups: vi.fn(async () => [
       { groupCode: GROUP, groupName: '测试群', remark: '', memberCount: 3, maxMemberCount: 200, memberRole: GroupMemberRole.Admin },
     ]),
@@ -91,6 +96,21 @@ beforeEach(async () => {
     getQzoneFriendFeeds: vi.fn(async () => ({ title: '', subtitle: '', footerText: '', feeds: [], attachInfo: '', hasMore: false })),
     likeQzoneFeed: vi.fn(async () => ({ ok: true, isLiked: true, likeCount: 3, likeKey: 'like-key', code: 0 })),
     commentQzoneFeed: vi.fn(async () => ({ ok: true, commentId: 'c9', code: 0 })),
+    getForwardedMsgs: vi.fn(),
+    translatePtt2Text: vi.fn(),
+    getImageUrl: vi.fn(),
+    ocrImage: vi.fn(),
+    getFileUrl: vi.fn(),
+    setGroupMsgReaction: vi.fn(),
+    getGroupNotifications: vi.fn(),
+    getUinByUid: vi.fn(),
+    setGroupRequest: vi.fn(),
+    getFriendRequests: vi.fn(),
+    getDoubtFriendRequests: vi.fn(),
+    approvalFriendRequest: vi.fn(),
+    publishQzoneMood: vi.fn(),
+    setSelfStatus: vi.fn(),
+    setFriendCategory: vi.fn(),
   }
   await ctx.plugin(stub('qqProtocol', { selfInfo: { uin: SELF, uid: 'u_self', online: true } }))
   await ctx.plugin(stub('ntFriendApi', api))
@@ -98,6 +118,7 @@ beforeEach(async () => {
   await ctx.plugin(stub('ntUserApi', api))
   await ctx.plugin(stub('ntWebApi', api))
   await ctx.plugin(stub('ntMsgApi', api))
+  await ctx.plugin(stub('ntFileApi', api))
   await ctx.plugin(stub('store', api))
   await ctx.plugin(NTHarnessTools)
 })
@@ -119,10 +140,19 @@ describe('Harness tools of the NTQQ account', () => {
     expect(tools.size).toBe(0)
     await provideTools()
     expect([...tools.keys()].sort()).toEqual([
-      'qq_friend_list', 'qq_group_card_set', 'qq_group_essence', 'qq_group_essence_set', 'qq_group_files', 'qq_group_list',
-      'qq_group_member_info', 'qq_group_notices', 'qq_poke', 'qq_profile_like', 'qq_user_info',
-      'qzone_comment', 'qzone_comments', 'qzone_feeds', 'qzone_like', 'qzone_profile',
+      'qq_file_url', 'qq_forward_read', 'qq_friend_category_set', 'qq_friend_list', 'qq_friend_remark_set',
+      'qq_friend_request_handle', 'qq_friend_requests', 'qq_friends_status', 'qq_group_admin_set', 'qq_group_at_all_remain',
+      'qq_group_card_set', 'qq_group_clock_in', 'qq_group_essence', 'qq_group_essence_set', 'qq_group_files', 'qq_group_honor',
+      'qq_group_list', 'qq_group_member_info', 'qq_group_mute_all', 'qq_group_notice_delete', 'qq_group_notice_publish',
+      'qq_group_notices', 'qq_group_request_handle', 'qq_group_requests', 'qq_group_signed_list', 'qq_group_special_title',
+      'qq_image_ocr', 'qq_message_react', 'qq_message_reactions', 'qq_poke', 'qq_profile_like', 'qq_profile_likes_received',
+      'qq_self_avatar_set', 'qq_self_profile_set', 'qq_self_status_set', 'qq_sticker_list', 'qq_sticker_send', 'qq_user_info',
+      'qq_voice_to_text', 'qzone_albums', 'qzone_comment', 'qzone_comment_replies', 'qzone_comments', 'qzone_feed_detail',
+      'qzone_feeds', 'qzone_guestbook', 'qzone_guestbook_post', 'qzone_like', 'qzone_like_list', 'qzone_profile',
+      'qzone_publish', 'qzone_visitors',
     ])
+    // nothing that changes anything runs unasked: each write asks, or is for owners only
+    for (const [name, def] of tools) if (!def.readonly) expect(def.policy, name).toBe('ask')
     for (const name of ['qq_poke', 'qq_profile_like', 'qq_group_card_set', 'qq_group_essence_set', 'qzone_like', 'qzone_comment']) {
       expect(tool(name).readonly).toBeFalsy()
       expect(tool(name).policy).toBe('ask')
@@ -144,8 +174,11 @@ describe('Harness tools of the NTQQ account', () => {
     expect(await approval('qzone_profile', {}, guest)).toBe(false)
     // group reads: free in the group being talked in, approval for another one or outside groups
     expect(await approval('qq_group_notices', {}, guest)).toBe(false)
+    expect(await approval('qq_group_notices', {}, guestPerUser)).toBe(false)
     expect(await approval('qq_group_notices', { groupId: GROUP }, guest)).toBe(false)
+    expect(await approval('qq_group_notices', { groupId: GROUP }, guestPerUser)).toBe(false)
     expect(await approval('qq_group_notices', { groupId: 99999 }, guest)).toBe(true)
+    expect(await approval('qq_group_notices', { groupId: 99999 }, guestPerUser)).toBe(true)
     expect(await approval('qq_group_notices', { groupId: GROUP }, guestPrivate)).toBe(true)
     expect(await approval('qq_group_member_info', { groupId: 99999 }, owner)).toBe(false)
   })
@@ -154,7 +187,7 @@ describe('Harness tools of the NTQQ account', () => {
     await provideTools()
     const all = await call('qq_friend_list', { limit: 1 })
     expect(all.content).toContain('共 2 个好友')
-    expect(all.content).toContain('11111 Alice（备注 同学） [朋友]')
+    expect(all.content).toContain('11111 Alice（备注 同学） [朋友 #1]')
     expect(all.content).toContain('offset=1 继续')
     expect((await call('qq_friend_list', { keyword: 'bob' })).content).toContain('22222 Bob')
     expect((await call('qq_friend_list', { keyword: 'nobody' })).content).toContain('共 0 个好友')
@@ -170,6 +203,8 @@ describe('Harness tools of the NTQQ account', () => {
     await provideTools()
     expect((await call('qq_group_member_info', { userId: 11111 })).content).toContain('小A（昵称 Alice）')
     expect(api.getGroupMemberByUin).toHaveBeenCalledWith(GROUP, 11111, false)
+    expect((await call('qq_group_member_info', { userId: 11111 }, ownerPerUser)).content).toContain('小A（昵称 Alice）')
+    expect(api.getGroupMemberByUin).toHaveBeenLastCalledWith(GROUP, 11111, false)
     await call('qq_poke', { userId: 11111 })
     expect(api.sendGroupNudge).toHaveBeenCalledWith(GROUP, 11111)
     const outside = await call('qq_poke', { userId: 11111 }, { session: { chat: `ntqq:${SELF}/private:1`, byOwner: true } })
@@ -235,5 +270,147 @@ describe('Harness tools of the NTQQ account', () => {
     await provideTools()
     expect((await call('qzone_feeds', { scope: 'friends' })).content).toContain('好友动态：没有内容')
     expect(api.getQzoneFriendFeeds).toHaveBeenCalledWith({ attachInfo: undefined, filterAds: true })
+  })
+  const groupMsg = (seq: number, elements: unknown[], overrides: Record<string, unknown> = {}) => ({
+    msgId: '900', msgSeq: seq, msgRandom: 1, msgTime: '1700000000', chatType: ChatType.Group, peerUid: String(GROUP),
+    senderUin: 11111, sendNickName: 'Alice', sendMemberName: '小A', elements, ...overrides,
+  })
+
+  it('asks before reading messages outside the group being talked in', async () => {
+    await provideTools()
+    const here = `${ChatType.Group}|${GROUP}|7`
+    expect(await approval('qq_forward_read', { messageId: here }, guest)).toBe(false)
+    expect(await approval('qq_forward_read', { messageId: `${ChatType.Group}|99999|7` }, guest)).toBe(true)
+    expect(await approval('qq_voice_to_text', { messageId: `${ChatType.C2C}|u_1|7` }, guest)).toBe(true)
+    expect(await approval('qq_forward_read', { resId: 'r' }, guest)).toBe(true)
+    expect(await approval('qq_forward_read', { resId: 'r' }, owner)).toBe(false)
+    expect(await approval('qq_image_ocr', { url: 'https://a/b.png' }, guest)).toBe(false)
+    expect(await approval('qq_file_url', { fileId: 'x' }, guest)).toBe(false)
+    expect(await approval('qq_file_url', { fileId: 'x', groupId: 99999 }, guest)).toBe(true)
+    expect(await approval('qq_group_request_handle', { seq: 1, approve: true }, guest)).toBe(true)
+    expect(await approval('qq_group_request_handle', { seq: 1, approve: true }, owner)).toBe(false)
+  })
+
+  it('expands a forwarded message with who said what, nested ones by resId', async () => {
+    await provideTools()
+    api.getMsgBySeq.mockReturnValueOnce(groupMsg(7, [{ multiForwardMsgElement: { resId: 'res1' } }]))
+    api.getForwardedMsgs.mockImplementation(async () => ({ msgList: [
+      groupMsg(1, [{ textElement: { content: '第一句', atType: 0 } }], { sendMemberName: '', sendNickName: 'Bob', senderUin: 22222 }),
+      groupMsg(2, [{ picElement: {} }, { multiForwardMsgElement: { resId: 'inner' } }]),
+    ] }))
+    const result = await call('qq_forward_read', { messageId: `${ChatType.Group}|${GROUP}|7` })
+    expect(api.getForwardedMsgs).toHaveBeenCalledWith('res1')
+    expect(result.content).toContain('合并转发共 2 条')
+    expect(result.content).toContain('Bob(22222)')
+    expect(result.content).toContain('第一句')
+    expect(result.content).toContain('[图片][合并转发 resId=inner]')
+    api.getMsgBySeq.mockReturnValueOnce(groupMsg(8, [{ textElement: { content: 'x' } }]))
+    expect(await call('qq_forward_read', { messageId: `${ChatType.Group}|${GROUP}|8` })).toMatchObject({ isError: true })
+  })
+
+  it('turns voice into text and reads text in pictures', async () => {
+    await provideTools()
+    const ptt = { pttElement: { fileUuid: 'v' } }
+    api.getMsgBySeq.mockReturnValueOnce(groupMsg(7, [ptt]))
+    api.translatePtt2Text.mockImplementation(async () => '晚上一起吃饭')
+    expect((await call('qq_voice_to_text', { messageId: `${ChatType.Group}|${GROUP}|7` })).content).toContain('晚上一起吃饭')
+    expect(api.translatePtt2Text).toHaveBeenCalledWith('900', { chatType: ChatType.Group, peerUid: String(GROUP) }, 11111, ptt)
+    api.getMsgBySeq.mockReturnValueOnce(groupMsg(7, [{ picElement: { originImageUrl: 'o', md5HexStr: 'm', fileUuid: 'f' } }]))
+    api.getImageUrl.mockImplementation(async () => 'https://img/1.png')
+    api.ocrImage.mockImplementation(async () => ({ retCode: 0, errMsg: '', ocrRspBody: { textDetections: [{ detectedText: '禁止吸烟' }, { detectedText: 'No Smoking' }] } }))
+    const ocr = await call('qq_image_ocr', { messageId: `${ChatType.Group}|${GROUP}|7` })
+    expect(api.ocrImage).toHaveBeenCalledWith('https://img/1.png')
+    expect(ocr.content).toContain('禁止吸烟\nNo Smoking')
+  })
+
+  it('gets group file addresses by file id', async () => {
+    await provideTools()
+    api.getFileUrl.mockImplementation(async () => ({ retCode: 0, retMsg: '', url: 'https://file/x?fname=' }))
+    expect((await call('qq_file_url', { fileId: '/abc' })).content).toContain('https://file/x?fname=')
+    expect(api.getFileUrl).toHaveBeenCalledWith('/abc', true, String(GROUP))
+  })
+
+  it('reacts with QQ faces by number and emoji by code point, on group messages only', async () => {
+    await provideTools()
+    api.setGroupMsgReaction.mockImplementation(async () => ({ errorCode: 0, errorMsg: '' }))
+    await call('qq_message_react', { messageId: `${ChatType.Group}|${GROUP}|7`, emoji: '👍' })
+    expect(api.setGroupMsgReaction).toHaveBeenLastCalledWith(GROUP, 7, '128077', true)
+    await call('qq_message_react', { messageId: `${ChatType.Group}|${GROUP}|7`, emoji: '76', remove: true })
+    expect(api.setGroupMsgReaction).toHaveBeenLastCalledWith(GROUP, 7, '76', false)
+    expect(await call('qq_message_react', { messageId: `${ChatType.C2C}|u_1|7`, emoji: '76' })).toMatchObject({ isError: true })
+  })
+
+  it('handles join requests by seq, the filtered ones included', async () => {
+    await provideTools()
+    const request = (sequence: number, requestState: number) => ({
+      sequence, type: GroupNotificationType.JoinRequest, requestState, group: { groupCode: GROUP, groupName: '测试群' },
+      user1: { uid: 'u_33333', nickName: 'Dave' }, time: 1_700_000_000, comment: '我是来学习的',
+    })
+    api.getGroupNotifications.mockImplementation(async (doubt: boolean) => ({ nextStartSeq: 0, notifications: doubt ? [request(2, RequestState.Unhandle)] : [request(1, RequestState.Agreed)] }))
+    api.getUinByUid.mockImplementation(async (uid: string) => uid.slice(2))
+    api.setGroupRequest.mockImplementation(async () => ({ errorCode: 0, errorMsg: '' }))
+    const listed = await call('qq_group_requests', {})
+    expect(listed.content).toContain('seq 2')
+    expect(listed.content).not.toContain('seq 1')
+    expect(listed.content).toContain('Dave(33333)')
+    expect(listed.content).toContain('我是来学习的')
+    await call('qq_group_request_handle', { seq: 2, approve: false, reason: '不收' })
+    expect(api.setGroupRequest).toHaveBeenCalledWith(true, GROUP, 2, GroupNotificationType.JoinRequest, false, '不收')
+    expect(await call('qq_group_request_handle', { seq: 1, approve: true })).toMatchObject({ isError: true })
+  })
+
+  it('handles friend requests by QQ number', async () => {
+    await provideTools()
+    api.getFriendRequests.mockImplementation(async () => [{ friendUid: 'u_44444', state: FriendReqType.PeerInitiator, timestamp: 1, comment: '加个好友', source: 'QQ号查找', isInitiator: false }])
+    api.getDoubtFriendRequests.mockImplementation(async () => [])
+    api.getUinByUid.mockImplementation(async (uid: string) => uid.slice(2))
+    api.approvalFriendRequest.mockImplementation(async () => ({ errorCode: 0, errorMsg: '' }))
+    expect((await call('qq_friend_requests', {})).content).toContain('(44444)')
+    await call('qq_friend_request_handle', { userId: 44444, approve: true })
+    expect(api.approvalFriendRequest).toHaveBeenCalledWith('u_44444', true)
+    expect(await call('qq_friend_request_handle', { userId: 55555, approve: true })).toMatchObject({ isError: true })
+  })
+
+  it('keeps publishing to QZone and changing the account itself to owners', async () => {
+    await provideTools()
+    api.publishQzoneMood.mockImplementation(async () => ({ ok: true, feedId: 'new', code: 0 }))
+    api.setSelfStatus.mockImplementation(async () => ({ retCode: 0, message: '' }))
+    // owners confirm each post; anyone else is refused without bothering them
+    expect(await approval('qzone_publish', { content: 'hi' }, owner)).toBe(true)
+    expect(await approval('qzone_publish', { content: 'hi' }, guest)).toBe(false)
+    expect(await call('qzone_publish', { content: 'hi' }, guest)).toMatchObject({ isError: true })
+    expect(api.publishQzoneMood).not.toHaveBeenCalled()
+    expect((await call('qzone_publish', { content: 'hi' }, owner)).content).toContain('feedId new')
+    expect(api.publishQzoneMood).toHaveBeenCalledWith({ content: 'hi', images: [], visibility: 'public' })
+    expect(await approval('qq_self_status_set', { status: '忙碌' }, owner)).toBe(false)
+    expect(await call('qq_self_status_set', { status: '忙碌' }, guest)).toMatchObject({ isError: true, content: expect.stringContaining('只有机器人主人') })
+    await call('qq_self_status_set', { status: '忙碌' }, owner)
+    expect(api.setSelfStatus).toHaveBeenCalledWith(50, 0, 0)
+  })
+
+  it('reads local images only inside the harness workspace', async () => {
+    await provideTools()
+    const workspace = await mkdtemp(path.join(tmpdir(), 'nt-harness-test-'))
+    try {
+      await writeFile(path.join(workspace, 'a.png'), 'png')
+      api.publishQzoneMood.mockImplementation(async () => ({ ok: true, code: 0 }))
+      const session = { ...owner.session, workspace }
+      await call('qzone_publish', { content: 'hi', images: ['a.png'] }, { session })
+      expect(api.publishQzoneMood.mock.calls[0][0].images[0].toString()).toBe('png')
+      const outside = await call('qzone_publish', { content: 'hi', images: ['../../etc/hosts'] }, { session })
+      expect(outside).toMatchObject({ isError: true })
+      expect(await call('qzone_publish', { content: 'hi', images: ['a.png'] }, owner)).toMatchObject({ isError: true })
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('lists friend categories, and moves a friend to one', async () => {
+    await provideTools()
+    api.setFriendCategory.mockImplementation(async () => ({ errorCode: 0, errorMsg: '' }))
+    expect((await call('qq_friend_category_set', {})).content).toContain('#1 朋友（1 人）')
+    expect((await call('qq_friend_category_set', { userId: 22222, categoryId: 1 })).content).toContain('分组「朋友」')
+    expect(api.setFriendCategory).toHaveBeenCalledWith('u_22222', 1)
+    expect(await call('qq_friend_category_set', { userId: 22222, categoryId: 9 })).toMatchObject({ isError: true })
   })
 })
