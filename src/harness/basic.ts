@@ -115,14 +115,13 @@ export function apply({ ctx, register, selfUin, as, uidOf }: Kit) {
 
   register({
     name: 'qq_group_notices',
-    description: '读取群公告（公告 ID、发布者、时间、标题、正文，最近 20 条）。非主人只能直接读当前群，读其他群需主人批准。',
+    description: '读取机器人所在群的群公告（公告 ID、发布者、时间、标题、正文，最近 20 条）。任何人可用，不需要主人批准。',
     parameters: Schema.object({
       groupId: groupIdParam,
       limit: Schema.natural().min(1).max(20).default(10).description('最多返回几条'),
     }),
+    // Notices are for every member to read: free for anyone, in any group of the bot
     readonly: true,
-    policy: 'ask',
-    needsApproval: groupReadNeedsApproval,
     async execute({ groupId, limit = 10 }, { session }) {
       const group = groupOf(session, groupId)
       const result = await ctx.ntWebApi.getGroupBulletinList(group)

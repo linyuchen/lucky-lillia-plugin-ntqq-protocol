@@ -173,13 +173,16 @@ describe('Harness tools of the NTQQ account', () => {
     expect(await approval('qq_user_info', { userId: 1 }, guest)).toBe(false)
     expect(await approval('qzone_profile', {}, guest)).toBe(false)
     // group reads: free in the group being talked in, approval for another one or outside groups
-    expect(await approval('qq_group_notices', {}, guest)).toBe(false)
-    expect(await approval('qq_group_notices', {}, guestPerUser)).toBe(false)
-    expect(await approval('qq_group_notices', { groupId: GROUP }, guest)).toBe(false)
-    expect(await approval('qq_group_notices', { groupId: GROUP }, guestPerUser)).toBe(false)
-    expect(await approval('qq_group_notices', { groupId: 99999 }, guest)).toBe(true)
-    expect(await approval('qq_group_notices', { groupId: 99999 }, guestPerUser)).toBe(true)
-    expect(await approval('qq_group_notices', { groupId: GROUP }, guestPrivate)).toBe(true)
+    expect(await approval('qq_group_essence', {}, guest)).toBe(false)
+    expect(await approval('qq_group_essence', {}, guestPerUser)).toBe(false)
+    expect(await approval('qq_group_essence', { groupId: GROUP }, guest)).toBe(false)
+    expect(await approval('qq_group_essence', { groupId: GROUP }, guestPerUser)).toBe(false)
+    expect(await approval('qq_group_essence', { groupId: 99999 }, guest)).toBe(true)
+    expect(await approval('qq_group_essence', { groupId: 99999 }, guestPerUser)).toBe(true)
+    expect(await approval('qq_group_essence', { groupId: GROUP }, guestPrivate)).toBe(true)
+    // group notices are for anyone, in any group
+    expect(await approval('qq_group_notices', { groupId: 99999 }, guest)).toBe(false)
+    expect(await approval('qq_group_notices', { groupId: GROUP }, { session: { chat: 'qq:1/480C173D2727AC8A8CD04AC0971F1656', byOwner: false } })).toBe(false)
     expect(await approval('qq_group_member_info', { groupId: 99999 }, owner)).toBe(false)
   })
 
