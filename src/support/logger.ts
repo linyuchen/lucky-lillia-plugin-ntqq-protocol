@@ -1,8 +1,13 @@
-import { Logger, defaultFormatters } from 'cordis'
+import * as cordis from 'cordis'
+import type { Logger } from 'cordis'
 
-// %h: Buffer -> hex. cordis 只在 level 通过时才调格式化符, 关着 debug 不会算 hex
-defaultFormatters.h = (value: unknown) =>
-  Buffer.isBuffer(value) ? value.toString('hex') : value == null ? '' : String(value)
+// %h: Buffer -> hex. Newer cordis (4.0.0-rc.15+) moves %h onto each exporter via the Bot host's formatHex;
+// keep populating defaultFormatters when running on older cordis hosts.
+const legacyFormatters = (cordis as unknown as { defaultFormatters?: Record<string, (value: unknown) => string> }).defaultFormatters
+if (legacyFormatters) {
+  legacyFormatters.h = (value: unknown) =>
+    Buffer.isBuffer(value) ? value.toString('hex') : value == null ? '' : String(value)
+}
 
 const DEBUG_ARGV = process.argv.includes('--debug')
 const LEVELS: Record<string, number> = { error: 0, warn: 1, info: 2, debug: 3 }
