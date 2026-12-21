@@ -1,6 +1,7 @@
 import h from '@satorijs/element'
 import * as NT from '../api'
 import { faceConfig } from '../api'
+import { decodeForwardReference } from '../ntqqapi/helper/forwardReference'
 import * as Universal from '@satorijs/protocol'
 import { Context } from 'cordis'
 import { ObjectToSnake } from 'ts-case-convert'
@@ -55,7 +56,19 @@ export function decodeGuildChannelId(data: {
   }
 }
 
-async function decodeElement(ctx: Context, data: NT.RawMessage, quoted = false) {
+interface ForwardExpandState {
+  read: (resId: string) => Promise<{ msgList: NT.RawMessage[] }>
+  ancestors: Set<string>
+  archives: Set<string>
+  remaining: number
+  depth: number
+}
+
+const MAX_FORWARD_DEPTH = 8
+const MAX_FORWARD_MESSAGES = 1000
+const MAX_FORWARD_ARCHIVES = 16
+
+async function decodeElement(ctx: Context, data: NT.RawMessage, quoted = false, forwardState?: ForwardExpandState) {
   const buffer: h[] = []
   for (const v of data.elements) {
     if (v.textElement && v.textElement.atType !== NT.AtType.Unknown) {
@@ -88,7 +101,7 @@ async function decodeElement(ctx: Context, data: NT.RawMessage, quoted = false) 
           ctx.logger.warn('引用消息获取失败', v.replyElement)
           continue
         }
-        const elements = await decodeElement(ctx, replyMsg, true)
+        const elements = await decodeElement(ctx, replyMsg, true, forwardState)
         buffer.push(h('quote', {
           id: encodeMessageId(
             peer.chatType,
@@ -159,6 +172,12 @@ async function decodeElement(ctx: Context, data: NT.RawMessage, quoted = false) 
       buffer.push(h('ntqq:ark', {
         data: v.arkElement.bytesData
       }, prompt ? [h.text(prompt)] : []))
+    } else if (v.multiForwardMsgElement) {
+      const node = await decodeMultiForward(ctx, v.multiForwardMsgElement, forwardState)
+      if (node) buffer.push(node)
+    } else if (v.structLongMsgElement) {
+      const node = await decodeStructLongMsg(ctx, v.structLongMsgElement, forwardState)
+      if (node) buffer.push(node)
     } else if (v.markdownElement?.content) {
       // From an official bot; an account cannot send it
       buffer.push(h('markdown', {}, v.markdownElement.content))
@@ -185,6 +204,171 @@ function arkPrompt(data: string): string {
   } catch {
     return ''
   }
+}
+
+const MAX_XML_CHARS = 65_536
+const MAX_FORWARD_PREVIEW_LINES = 6
+const MAX_FORWARD_PREVIEW_CHARS = 320
+const XML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'",
+  '#44': ',',
+  '#91': '[',
+  '#93': ']',
+}
+const XML_ENTITY_RE = /&(amp|lt|gt|quot|#39|#44|#91|#93);/g
+
+function decodeXmlEntities(text: string): string {
+  return text.includes('&') ? text.replace(XML_ENTITY_RE, (m, key: string) => XML_ENTITIES[key] ?? m) : text
+}
+
+function parseForwardXml(rawXml: string | undefined) {
+  const trimmed = String(rawXml ?? '').slice(0, MAX_XML_CHARS).trim()
+  if (!trimmed) return { resId: '', preview: '', isMultiMsg: false }
+  const resId = decodeXmlEntities(trimmed.match(/\b(?:m_resid|resid)\s*=\s*["']([^"']+)["']/i)?.[1] ?? '').trim()
+  const isMultiMsg = /\bserviceID\s*=\s*["']35["']|\baction\s*=\s*["']viewMultiMsg["']/i.test(trimmed)
+
+  const lines: string[] = []
+  const push = (raw?: string | null) => {
+    if (!raw) return
+    const cleaned = decodeXmlEntities(raw).replace(/\s+/g, ' ').trim()
+    if (cleaned && !lines.includes(cleaned)) lines.push(cleaned)
+  }
+  for (const match of trimmed.matchAll(/<title\b[^>]*>([^<]+)<\/title>/gi)) {
+    if (lines.length >= MAX_FORWARD_PREVIEW_LINES) break
+    push(match[1])
+  }
+  push(trimmed.match(/<summary\b[^>]*>([^<]+)<\/summary>/i)?.[1])
+  if (!lines.length) push(trimmed.match(/\bbrief\s*=\s*["']([^"']+)["']/i)?.[1])
+
+  return { resId, preview: lines.join(' | ').slice(0, MAX_FORWARD_PREVIEW_CHARS), isMultiMsg }
+}
+
+function ensureForwardState(ctx: Context, existing?: ForwardExpandState): ForwardExpandState | undefined {
+  if (existing) return existing
+  const create = ctx.ntMsgApi?.createForwardMsgReader
+  if (typeof create !== 'function') return undefined
+  return {
+    read: create.call(ctx.ntMsgApi),
+    ancestors: new Set<string>(),
+    archives: new Set<string>(),
+    remaining: MAX_FORWARD_MESSAGES,
+    depth: 0,
+  }
+}
+
+async function expandForwardChildren(
+  ctx: Context,
+  resId: string,
+  state?: ForwardExpandState,
+): Promise<h[] | undefined> {
+  if (!resId) return undefined
+  const active = ensureForwardState(ctx, state)
+  if (!active) return undefined
+
+  const reference = decodeForwardReference(resId)
+  const key = JSON.stringify([reference.resId, reference.fileName ?? 'MultiMsg'])
+  if (active.depth >= MAX_FORWARD_DEPTH || active.ancestors.has(key) || active.remaining <= 0) {
+    ctx.logger?.warn('合并转发展开达到限制或遇到循环引用', resId)
+    return undefined
+  }
+  if (!active.archives.has(reference.resId) && active.archives.size >= MAX_FORWARD_ARCHIVES) {
+    ctx.logger?.warn('合并转发资源包数量超过限制', resId)
+    return undefined
+  }
+  active.archives.add(reference.resId)
+  active.ancestors.add(key)
+  active.depth++
+  try {
+    const { msgList } = await active.read(resId)
+    if (!msgList.length) return undefined
+    if (msgList.length > active.remaining) {
+      ctx.logger?.warn('合并转发消息数量超过限制', resId)
+      return undefined
+    }
+    active.remaining -= msgList.length
+
+    const nodes: h[] = []
+    for (const msg of msgList) {
+      const inner = await decodeElement(ctx, msg, true, active)
+      if (!inner.length) continue
+      const uin = msg.senderUin ? String(msg.senderUin) : ''
+      const name = msg.sendMemberName || msg.sendNickName || uin
+      const avatar = msg.forwardAvatar || (uin ? `http://q.qlogo.cn/headimg_dl?dst_uin=${uin}&spec=640` : undefined)
+      const authorAttrs: Record<string, string> = {}
+      if (uin) authorAttrs.id = uin
+      if (name) authorAttrs.name = name
+      if (avatar) authorAttrs.avatar = avatar
+      const children = Object.keys(authorAttrs).length ? [h('author', authorAttrs), ...inner] : inner
+      nodes.push(h('message', {}, children))
+    }
+    return nodes.length ? nodes : undefined
+  } catch (error) {
+    ctx.logger?.warn('合并转发展开失败，回退为预览文本：', (error as Error).message)
+    return undefined
+  } finally {
+    active.depth--
+    active.ancestors.delete(key)
+  }
+}
+
+async function buildForwardNode(
+  ctx: Context,
+  resId: string,
+  preview: string,
+  forwardState?: ForwardExpandState,
+): Promise<h | undefined> {
+  const expanded = await expandForwardChildren(ctx, resId, forwardState)
+  if (!resId && !preview && !expanded?.length) return
+  const attrs: Record<string, unknown> = { forward: true }
+  if (resId) attrs.id = resId
+  const children = expanded ?? (preview ? [h.text(preview)] : [])
+  return h('message', attrs, children)
+}
+
+async function decodeMultiForward(
+  ctx: Context,
+  el: NT.MultiForwardMsgElement,
+  forwardState?: ForwardExpandState,
+): Promise<h | undefined> {
+  const xml = parseForwardXml(el.xmlContent)
+  const resId = (el.resId ?? '').trim() || xml.resId
+  const lines: string[] = []
+  const push = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const cleaned = raw.replace(/\s+/g, ' ').trim()
+    if (cleaned && !lines.includes(cleaned)) lines.push(cleaned)
+  }
+  push(el.title)
+  if (Array.isArray(el.preview)) {
+    for (const line of el.preview.slice(0, MAX_FORWARD_PREVIEW_LINES)) push(line)
+  } else {
+    push(el.preview)
+  }
+  push(el.summary)
+  const preview = (lines.length ? lines.join(' | ') : xml.preview || (el.prompt ?? '').trim())
+    .slice(0, MAX_FORWARD_PREVIEW_CHARS)
+    .trim()
+  return buildForwardNode(ctx, resId, preview, forwardState)
+}
+
+async function decodeStructLongMsg(
+  ctx: Context,
+  el: NT.StructLongMsgElement,
+  forwardState?: ForwardExpandState,
+): Promise<h | undefined> {
+  const xmlContent = (el.xmlContent ?? '').trim()
+  const xml = parseForwardXml(xmlContent)
+  const resId = (el.resId ?? '').trim() || xml.resId
+  if (xml.isMultiMsg) return buildForwardNode(ctx, resId, xml.preview, forwardState)
+  if (!resId && !xmlContent) return
+  const attrs: Record<string, string> = {}
+  if (resId) attrs.id = resId
+  if (xmlContent) attrs.data = xmlContent
+  return h('ntqq:xml', attrs, xml.preview ? [h.text(xml.preview)] : [])
 }
 
 // NT kinds: 0 jumps, 1 calls back, 2 puts the command in the input box (sending it right away with `enter`)

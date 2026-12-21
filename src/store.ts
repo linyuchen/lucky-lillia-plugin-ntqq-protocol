@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { FileCache } from './support/types'
 import { Context, Service } from 'cordis'
 import { noop } from 'cosmokit'
+import type {} from '@cordisjs/plugin-database'
 
 declare module 'cordis' {
   interface Context {
@@ -43,7 +44,7 @@ export interface MsgInfo {
 }
 
 class Store extends Service {
-  static inject = ['database', 'model', 'timer', 'qqProtocol']
+  static inject = ['database', 'model', 'std:timer', 'qqProtocol']
   private readonly selfUid: string
   private ids: Map<string, number>
   private messages: Map<string, RawMessage>

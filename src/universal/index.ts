@@ -5,7 +5,19 @@ import * as NT from '../api'
 import { parseMessageCreated, parseMessageDeleted } from './event/message'
 import { parseGuildAdded, parseGuildRemoved, parseGuildRequest, parseGuildUpdated } from './event/guild'
 import { parseGuildMemberAdded, parseGuildMemberRemoved, parseGuildMemberRequest } from './event/member'
-import { parseFriendRequest } from './event/friend'
+import { parseFriendAdded, parseFriendNudge, parseFriendRemoved, parseFriendRequest } from './event/friend'
+import {
+  parseGroupAdminChanged,
+  parseGroupDisband,
+  parseGroupEssenceChanged,
+  parseGroupMemberCardChanged,
+  parseGroupMemberTitleChanged,
+  parseGroupMute,
+  parseGroupNudge,
+  parseGroupWholeMute,
+  parsePinChanged,
+  parseProfileLike,
+} from './event/notice'
 import { parseReactionAdded, parseReactionRemoved } from './event/reaction'
 import type { SatoriEvent } from './types'
 import { NTQQBot } from './bot'
@@ -13,7 +25,7 @@ import { NTQQBot } from './bot'
 export const name = 'ntqq-universal'
 // Account capabilities and legacy internal calls are independent of protocol adapter lifecycles.
 export const inject = [
-  'bots', 'app', 'store', 'config', 'timer', 'qqProtocol',
+  'bots', 'app', 'store', 'config', 'std:timer', 'qqProtocol',
   'ntMsgApi', 'ntFileApi', 'ntFriendApi', 'ntGroupApi', 'ntUserApi', 'ntWebApi', 'ntSystemApi',
 ]
 
@@ -49,7 +61,20 @@ export function apply(ctx: Context) {
   })
   ctx.on('nt/group-member-added', data => forward(parseGuildMemberAdded(bot, data)))
   ctx.on('nt/group-member-removed', data => forward(parseGuildMemberRemoved(bot, data)))
+  ctx.on('nt/group-nudge', data => forward(parseGroupNudge(bot, data)))
+  ctx.on('nt/group-disband', data => forward(parseGroupDisband(bot, data)))
+  ctx.on('nt/group-admin-changed', data => forward(parseGroupAdminChanged(bot, data)))
+  ctx.on('nt/group-mute', data => forward(parseGroupMute(bot, data)))
+  ctx.on('nt/group-whole-mute', data => forward(parseGroupWholeMute(bot, data)))
+  ctx.on('nt/group-essence-message-changed', data => forward(parseGroupEssenceChanged(bot, data)))
+  ctx.on('nt/group-member-card-name-changed', data => forward(parseGroupMemberCardChanged(bot, data)))
+  ctx.on('nt/group-member-special-title-changed', data => forward(parseGroupMemberTitleChanged(bot, data)))
   ctx.on('nt/friend-request', data => forward(parseFriendRequest(bot, data)))
+  ctx.on('nt/friend-added', data => forward(parseFriendAdded(bot, data)))
+  ctx.on('nt/friend-removed', data => forward(parseFriendRemoved(bot, data)))
+  ctx.on('nt/friend-nudge', data => forward(parseFriendNudge(bot, data)))
+  ctx.on('nt/profile-like', data => forward(parseProfileLike(bot, data)))
+  ctx.on('nt/pin-changed', data => forward(parsePinChanged(bot, data)))
 
   const setStatus = (status: Status) => {
     if (bot.status === status) return

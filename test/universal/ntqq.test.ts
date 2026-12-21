@@ -77,7 +77,8 @@ beforeEach(async () => {
     createMsgShortId: (msg: NT.RawMessage) => msg.msgSeq + 1000,
     getMsgInfoByShortId: async (shortId: number) => ({ msgId: '7001', msgSeq: shortId - 1000, peer: { chatType: NT.ChatType.Group, peerUid: '987654' } }),
   }))
-  plugin = await ctx.plugin(NTQQUniversal)
+  plugin = ctx.plugin(NTQQUniversal)
+  await plugin
 })
 
 afterEach(async () => { await ctx.fiber.dispose(); await app.dispose() })
@@ -93,7 +94,8 @@ describe('NTQQUniversal', () => {
     }) })
     expect(getPttUrl).toHaveBeenCalledOnce()
     await plugin.dispose()
-    plugin = await ctx.plugin(NTQQUniversal)
+    plugin = ctx.plugin(NTQQUniversal)
+    await plugin
     pending.resolve('file:///voice.silk')
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(sessions).not.toHaveBeenCalled()

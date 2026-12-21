@@ -118,8 +118,10 @@ describe('plugin-nt-protocol storage', () => {
     const api = { silkVersion: () => '1.0.9' } as any
     ctx.provide('ffmpeg', api)
     try {
-      const primary = await ctx.plugin(scope => { installFFmpegBridge(scope) })
-      const secondary = await ctx.plugin(scope => { installFFmpegBridge(scope) })
+      const primary = ctx.plugin(scope => { installFFmpegBridge(scope) })
+      await primary
+      const secondary = ctx.plugin(scope => { installFFmpegBridge(scope) })
+      await secondary
       expect(tryGetFFmpegAddon()).toBe(api)
 
       await secondary.dispose()

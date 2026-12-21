@@ -78,6 +78,8 @@ const feed = (overrides: Record<string, unknown> = {}) => ({
 beforeEach(async () => {
   app = await createTestApp()
   ctx = app.ctx
+  const toolsKey = ctx[Context.isolate].tools
+  if (toolsKey) await ctx.reflect.store[toolsKey]?.ctx?.fiber?.dispose()
   tools = new Map()
   api = {
     getFriends: vi.fn(async () => ({ friends: [
@@ -172,7 +174,7 @@ describe('Harness tools of the NTQQ account', () => {
       expect(tool(name).readonly).toBeFalsy()
       expect(tool(name).policy).toBe('ask')
     }
-    await ctx.registry.delete(NTHarnessTools)
+    await Promise.all([...(ctx.registry.get(NTHarnessTools)?.fibers ?? [])].map(f => f.dispose()))
     expect(tools.size).toBe(0)
   })
 

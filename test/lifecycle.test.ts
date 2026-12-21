@@ -28,7 +28,7 @@ const apps: Awaited<ReturnType<typeof createTestApp>>[] = []
 async function createContext() {
   const app = await createTestApp()
   apps.push(app)
-  const ctx = app.ctx
+  const ctx = app.ctx.extend({ baseUrl: undefined })
   contexts.push(ctx)
   ctx.provide('config', { get: () => ({ logLevel: 'error', msgCacheExpire: 3600, webui: { enable: false } }) })
   return ctx
@@ -90,7 +90,8 @@ describe('standalone NTQQ plugin lifecycle', () => {
     ctx.plugin({ name: 'test-dependent', inject: ['app', 'store'], apply(ctx: Context) {
       ctx.effect(() => { dependent.push('up'); return () => { dependent.push('down') } })
     } })
-    let entry = await ctx.plugin(NTProtocol)
+    let entry = ctx.plugin(NTProtocol)
+    await entry
     await login(ctx)
     await vi.waitFor(() => expect(dependent).toEqual(['up']))
     await entry.dispose()
@@ -98,7 +99,8 @@ describe('standalone NTQQ plugin lifecycle', () => {
     for (const name of [...beforeLogin, ...afterLogin]) expect(has(ctx, name), name).toBe(false)
     expect(state.stops).toBe(1)
     expect(dependent).toEqual(['up', 'down'])
-    entry = await ctx.plugin(NTProtocol)
+    entry = ctx.plugin(NTProtocol)
+    await entry
     await vi.waitFor(() => expect(state.starts).toHaveLength(2))
     expect(ctx.get('qqProtocol')!.selfInfo.uin).toBe('')
     expect(ctx.bots.size).toBe(0)
@@ -110,7 +112,8 @@ describe('standalone NTQQ plugin lifecycle', () => {
 
   it.each(['direct', 'native'])('changes automatic login without interrupting %s and uses it on the next mount', async mode => {
     const ctx = await createContext()
-    const entry = await ctx.plugin(NTProtocol, { mode })
+    const entry = ctx.plugin(NTProtocol, { mode })
+    await entry
     await vi.waitFor(() => expect(state.starts).toEqual([{ mode, uin: '' }]))
     const protocol = ctx.reflect._getImpl('qqProtocol')
     await entry.update({ mode, autoLoginUin: '123456' })
@@ -123,7 +126,8 @@ describe('standalone NTQQ plugin lifecycle', () => {
 
   it('remounts immediately when switching pure-protocol profile, login mode, or bridge executable', async () => {
     const ctx = await createContext()
-    const entry = await ctx.plugin(NTProtocol, { mode: 'direct', protocol: 'linux' })
+    const entry = ctx.plugin(NTProtocol, { mode: 'direct', protocol: 'linux' })
+    await entry
     await vi.waitFor(() => expect(state.starts).toHaveLength(1))
     // Changing bridge executable while in direct mode does not remount
     await entry.update({ mode: 'direct', protocol: 'linux', nativeQQ: { qqPath: '/other/QQ' } })

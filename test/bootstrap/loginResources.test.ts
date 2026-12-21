@@ -11,7 +11,9 @@ class Protocol extends Service {
 
 beforeEach(async () => {
   ctx = new Context()
-  fibers = [await ctx.plugin(Protocol)]
+  const protocol = ctx.plugin(Protocol)
+  await protocol
+  fibers = [protocol]
 })
 afterEach(async () => {
   for (const fiber of fibers.reverse()) await fiber.dispose()
