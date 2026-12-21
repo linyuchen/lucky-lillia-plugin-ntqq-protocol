@@ -51,8 +51,8 @@
     "win-x64": {
       "target": "x86_64-pc-windows-msvc",
       "directory": "win-x64",
-      "buildId": "c4b32f8f-246a-491c-835d-0e945995c44c",
-      "metadataSha256": "79843e6bc9df589ce176eed202839e52aa011b9110ce97f26db87a083c2a393a"
+      "buildId": "3c695e54-e241-47ab-8448-5215656534a8",
+      "metadataSha256": "d834f7acd539e73b07acd3f8e0c7284ec1d96e86a300746984843b7b57b9cabc"
     }
   },
   "files": {
@@ -87,7 +87,7 @@
     "linux-x64-musl/build.json": "7f118303129b9d673bd46a273016c8d80dfafc6ce8ee99aecbc280fce25ecd18",
     "android-arm64/LuckyLillia.NTQQ.node": "986500918e90b125356b59a45705b78b0b2f87dceeebc0fb78f79e5f81a184f8",
     "android-arm64/build.json": "3efba6f5f5d359aa8621ae005a1affbbf3f59c30617ad44b788a5e60e4c905d2",
-    "win-x64/LuckyLillia.NTQQ.node": "57a161802a42f010b3e2a9e99aa7e4c8dbbdf46ec84f79e906d8afebd6760f69",
-    "win-x64/build.json": "79843e6bc9df589ce176eed202839e52aa011b9110ce97f26db87a083c2a393a"
+    "win-x64/LuckyLillia.NTQQ.node": "400d58653eebb42240fbdd136600087ef5b52b8245aedd54c612d7e069fd0440",
+    "win-x64/build.json": "d834f7acd539e73b07acd3f8e0c7284ec1d96e86a300746984843b7b57b9cabc"
   }
 }
