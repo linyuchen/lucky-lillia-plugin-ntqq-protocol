@@ -87,7 +87,7 @@ function inspectTarball(file, pkg, pack) {
       assert.ok(pack.files.some(file => file.path === normalized && file.size > 0), 'Missing package file: ' + normalized)
     }
     for (const entry of pack.files) {
-      assert.ok(['package.json', 'README.md', 'LICENSE'].includes(entry.path)
+      assert.ok(['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE'].includes(entry.path)
         || entry.path.startsWith('lib/') || entry.path.startsWith('assets/') || entry.path.startsWith('native/production/') || entry.path === 'native/platform.cjs',
       'Unexpected published file: ' + entry.path)
     }
