@@ -4,6 +4,8 @@ interface RelayBinding {
   sendPacket: (packet: RelayPacket) => Promise<Buffer>
   logger: (log: SignLog) => void
   initialized: boolean
+  authToken?: string
+  uin?: number
 }
 // Native init keeps its first callback. The JS package may be reloaded without replacing the same .node image.
 // Key by the native function, shared by require() wrappers, so each binary has its own mutable dispatch target.
@@ -21,6 +23,10 @@ export function nativeRelay(native: NativeSign, sendPacket: RelayBinding['sendPa
     binding.logger = logger
   }
   return binding
+}
+
+export function nativeRelayState(native: NativeSign): RelayBinding | undefined {
+  return bindings.get(native.init)
 }
 
 export function nativeWasInitialized(native: NativeSign): boolean {

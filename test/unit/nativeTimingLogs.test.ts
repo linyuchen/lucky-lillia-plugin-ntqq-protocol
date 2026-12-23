@@ -121,4 +121,35 @@ describe('native load stage timing logs', () => {
       vi.resetModules()
     }
   })
+
+  it('skips native.setAuthToken when updateAuthToken receives the already-active token', async () => {
+    const init = vi.fn(async () => {})
+    const setAuthToken = vi.fn(async () => {})
+    vi.resetModules()
+    vi.doMock('../../src/native', () => ({
+      getNativeAddon: () => ({ init, setAuthToken }),
+    }))
+    try {
+      const { setupSign, updateAuthToken } = await import('../../src/qqProtocol/direct-lib/sign')
+      await setupSign({
+        botVersion: '9.1.1',
+        authToken: 'token-v1',
+        machineGuid: Buffer.alloc(16, 1),
+        sendPacket: async () => Buffer.alloc(0),
+      })
+      expect(init).toHaveBeenCalledTimes(1)
+
+      await updateAuthToken('token-v1')
+      expect(setAuthToken).not.toHaveBeenCalled()
+
+      await updateAuthToken('token-v2')
+      expect(setAuthToken).toHaveBeenCalledExactlyOnceWith('token-v2')
+
+      await updateAuthToken('token-v2')
+      expect(setAuthToken).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.doUnmock('../../src/native')
+      vi.resetModules()
+    }
+  })
 })

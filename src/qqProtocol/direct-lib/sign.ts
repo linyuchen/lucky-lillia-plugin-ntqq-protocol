@@ -10,7 +10,7 @@ import { getMobileDevice } from './mobile/device'
 import { getWindowsQimei } from './windowsDevice'
 import { getNativeAddon } from '../../native'
 import type { RelayPacket, SignLog } from '../../native/sign-types'
-import { nativeRelay, nativeWasInitialized } from '../../native/relay'
+import { nativeRelay, nativeRelayState, nativeWasInitialized } from '../../native/relay'
 
 const logger = getLogger('sign')
 const roundMs = (ms: number) => Math.round(ms * 10) / 10
@@ -71,6 +71,8 @@ export async function setupSign(opts: {
     )
     const initMs = roundMs(performance.now() - tInit0)
     relay.initialized = true
+    relay.authToken = opts.authToken
+    if (opts.uin && opts.uin > 0) relay.uin = opts.uin
     inited = true
     const totalMs = roundMs(performance.now() - startedAt)
     const cpu = process.cpuUsage(cpuStart)
@@ -115,7 +117,12 @@ function defaultLogger(log: SignLog): void {
 
 export async function updateAuthToken(authToken: string): Promise<void> {
   const native = getNativeAddon()
-  if (inited || nativeWasInitialized(native)) await native.setAuthToken(authToken)
+  if (!inited && !nativeWasInitialized(native)) return
+  const state = nativeRelayState(native)
+  // Calling setAuthToken with an unchanged token bumps credentials generation and aborts in-flight sign requests.
+  if (state?.authToken === authToken) return
+  await native.setAuthToken(authToken)
+  if (state) state.authToken = authToken
 }
 
 export async function preflightSign(

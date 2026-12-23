@@ -970,4 +970,25 @@ describe('reconnect and QR refresh after dropping offline', () => {
 
     expect(info).toHaveBeenCalledWith('二维码已过期, 这张码用了 2s')
   })
+
+  it('does not re-run doInitDirectClient with a duplicate queued token once the first attempt brought the account online', async () => {
+    protocol['bindDirectClientEvents'](client)
+    vi.mocked(loadSession).mockReturnValue(savedSession())
+    vi.mocked(persistedToSessionInfo).mockReturnValue(createSession())
+    const registration = deferred<string>()
+    vi.mocked(registerOnline).mockReturnValue(registration.promise)
+    const doInitSpy = vi.spyOn(protocol as unknown as { doInitDirectClient(token: string): Promise<void> }, 'doInitDirectClient')
+
+    const first = protocol['initDirectClient']('same-token')
+    await vi.waitFor(() => expect(registerOnline).toHaveBeenCalledTimes(1))
+    // Duplicate trigger arrives while the first login is still in flight
+    const second = protocol['initDirectClient']('same-token')
+    await second
+
+    registration.resolve('ok')
+    await first
+
+    expect(protocol.selfInfo.online).toBe(true)
+    expect(doInitSpy).toHaveBeenCalledTimes(1)
+  })
 })

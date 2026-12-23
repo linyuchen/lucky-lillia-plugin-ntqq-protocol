@@ -6,7 +6,7 @@
   },
   "variant": "production",
   "target": "aarch64-unknown-linux-gnu",
-  "buildId": "517a255a-568e-4037-8439-ede9ece65dea",
+  "buildId": "e2d6e4b4-06ae-4a10-a19b-fe79a77a9cd5",
   "profile": "release",
   "protection": {
     "kind": "vmprotect",
@@ -26,28 +26,24 @@
       "auth_tls_verify",
       "make_challenge",
       "native_auth_client",
-      "native_operation_integrity",
-      "native_runtime_integrity",
       "native_startup_integrity",
       "write_runtime_config"
     ],
     "instructions": {
       "auth_client_operation": 207,
       "auth_commit_binding": 100,
-      "auth_confirm_info": 261,
-      "auth_confirm_operation": 326,
+      "auth_confirm_info": 288,
+      "auth_confirm_operation": 346,
       "auth_confirmation_lifetime": 31,
       "auth_credentials_generation": 73,
       "auth_http_status": 79,
       "auth_lifecycle_check": 203,
-      "auth_operation_grant": 93,
-      "auth_report_interval": 142,
+      "auth_operation_grant": 95,
+      "auth_report_interval": 31,
       "auth_tls_verify": 2051,
       "make_challenge": 156,
-      "native_auth_client": 357,
-      "native_operation_integrity": 229,
-      "native_runtime_integrity": 193,
-      "native_startup_integrity": 128,
+      "native_auth_client": 344,
+      "native_startup_integrity": 159,
       "write_runtime_config": 476
     },
     "exportsPreserved": true,
@@ -58,12 +54,12 @@
         "abi": 1,
         "rustVersion": "rustc 1.98.1 (48a229cea 2026-09-01)",
         "targetSpecSha256": "7b25a528839cb3a3f0705030c3b228ee5166ffa7dcdee680d3903f86562d7402",
-        "functionPrefixes": 6143,
-        "narrowedTables": 1966
+        "functionPrefixes": 6142,
+        "narrowedTables": 1976
       }
     },
-    "sourceSha256": "334e0c1705257320af064e0b6546e0129875902302a5fca2f1bfd538d669cbe7",
-    "profileSha256": "2f65aabc78c54974b88c4abf826a41b1430dd1e1a5480c8a26e9678110910218",
+    "sourceSha256": "47f11f7d428b52f58752a357d6cb4528dd08073e0f5109148cb691c95ede4ede",
+    "profileSha256": "f0dc3367512b49e1f7fde9cf93843defcab4659d42da8ba54af7dadc2a058d0a",
     "toolVersion": "VMProtect Ultimate v 3.10.3 (build 2535) Copyright 2003-2025 VMProtect Software",
     "target": "aarch64-unknown-linux-gnu",
     "binaryFormat": "elf",
@@ -86,7 +82,7 @@
     "instructions": {
       "sidecar_build_proof": 242,
       "sidecar_decrypt_anchors": 201,
-      "sidecar_image_integrity": 51
+      "sidecar_image_integrity": 107
     },
     "exportsPreserved": true,
     "sdkImportsRemoved": true,
@@ -96,11 +92,11 @@
         "abi": 1,
         "rustVersion": "rustc 1.98.1 (48a229cea 2026-09-01)",
         "targetSpecSha256": "7b25a528839cb3a3f0705030c3b228ee5166ffa7dcdee680d3903f86562d7402",
-        "functionPrefixes": 903,
+        "functionPrefixes": 907,
         "narrowedTables": 137
       }
     },
-    "sourceSha256": "332946c610970b86127340826f2e7f35f55bf69ac9a10bec70a8388e4dc9ef35",
+    "sourceSha256": "7f648387099760125c200e44a573fad62e6b3548c13104b34a8eabc95833f5e6",
     "profileSha256": "cc1861ac4424b63e2dd23ab6bac9c77bbc5a6e08aae32932422bc8961ac4ed3c",
     "toolVersion": "VMProtect Ultimate v 3.10.3 (build 2535) Copyright 2003-2025 VMProtect Software",
     "target": "aarch64-unknown-linux-gnu",
@@ -117,7 +113,7 @@
     ]
   },
   "files": {
-    "LuckyLillia.NTQQ.node": "fcf00e7c52370077bb4c383d5c2c3979ca60157f1ad65057f11546221f2ed6cd",
-    "libpmhq.so": "8b0799eac48a5a4a82bbfcb27a73a55543c705b452685f4a63c904b63618f4e9"
+    "LuckyLillia.NTQQ.node": "75df5a5d1bbcfecc1c0d8c8a8252ba09ac46b3891bbe2ac2e3094915dc6199be",
+    "libpmhq.so": "0f0d545128036dd95dfe86476706f0902f975c9e5233c196a1dd65e584154901"
   }
 }
