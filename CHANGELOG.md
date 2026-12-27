@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 修复官方 QQ 机器人 Markdown 消息同时解析出服务端纯文本降级段导致正文重复的问题
+
 ## [1.3.1] - 2026-12-23
 
 - 更新全平台生产环境原生模块（Windows / macOS / Linux glibc & musl / Android）

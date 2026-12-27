@@ -359,6 +359,11 @@ export function parseElements(
     }
   }
 
+  if (result.some(e => e.markdownElement?.content?.trim())) {
+    // Official QQ Bot Markdown messages carry a server-generated plain-text fallback (`atType: 0`) for legacy clients.
+    result = result.filter(e => !(e.elementType === ElementType.Text && !e.textElement?.atType))
+  }
+
   return result
 }
 
