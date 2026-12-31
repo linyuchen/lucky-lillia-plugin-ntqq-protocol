@@ -23,10 +23,15 @@ export const AppInfo = {
   get qua() { return getActiveProfile().qua },
 }
 
+export function getDeviceNameForGuid(guid?: Buffer): string {
+  const effective = guid ?? loadMachineGuidSync()
+  return process.env.LLBOT_DEV_NAME?.trim() || `LuckyLillia-${effective.toString('hex').slice(0, 6)}`
+}
+
 export const DeviceInfo = {
   get devType() { return getActiveProfile().devType },
   get devName(): string {
-    return process.env.LLBOT_DEV_NAME?.trim() || `LuckyLillia-${loadMachineGuidSync().toString('hex').slice(0, 6)}`
+    return getDeviceNameForGuid()
   },
   get osVer() { return getActiveProfile().osVer },
   get vendorName() { return getActiveProfile().vendorName },

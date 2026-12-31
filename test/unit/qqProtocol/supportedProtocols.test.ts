@@ -18,9 +18,9 @@ describe('sign server supported protocols', () => {
     expect(matchQuaPattern('V1_LNX_*', 'V1_LNX_NQ_3.2.35_54395_GW_B')).toBe(true)
     expect(matchQuaPattern('V1_LNX_*', 'V1_WIN_NQ_9.9.33_51728_GW_B')).toBe(false)
     expect(matchQuaPattern('V1_???_NQ_*', 'V1_MAC_NQ_7.0.0_52194_GW_B')).toBe(true)
-    expect(matchQuaPattern('V1_IPH_SQ_9.3.5_*', 'V1_IPH_SQ_9.3.5_1_APP_A')).toBe(true)
+    expect(matchQuaPattern('V1_IPH_SQ_9.5.0_*', 'V1_IPH_SQ_9.5.0_1_APP_A')).toBe(true)
     // Dots are literal, not regex wildcards
-    expect(matchQuaPattern('V1_IPH_SQ_9.3.5_*', 'V1_IPH_SQ_9X3X5_1_APP_A')).toBe(false)
+    expect(matchQuaPattern('V1_IPH_SQ_9.5.0_*', 'V1_IPH_SQ_9X5X0_1_APP_A')).toBe(false)
     expect(matchQuaPattern('*', 'V1_WAT_SQ_9.0.3_0_IDC_B')).toBe(true)
     expect(matchQuaPattern('   ', 'V1_LNX_NQ_3.2.35_54395_GW_B')).toBe(false)
   })
@@ -28,7 +28,11 @@ describe('sign server supported protocols', () => {
   it('maps QUA allowlists to pure-protocol IDs in display order', () => {
     expect(resolveSupportedProtocolsFromQuas(['V1_LNX_*', 'V1_WIN_*'])).toEqual(['linux', 'windows'])
     expect(resolveSupportedProtocolsFromQuas(['V1_IPH_*'])).toEqual(['ipad', 'iphone'])
+    expect(resolveSupportedProtocolsFromQuas(['V1_IPH_SQ_9.5.0_*'])).toEqual(['ipad', 'iphone'])
+    expect(resolveSupportedProtocolsFromQuas(['V1_IPH_SQ_9.3.5_*'])).toEqual([])
     expect(resolveSupportedProtocolsFromQuas(['V1_HAR_*'])).toEqual(['harmonypad', 'harmony'])
+    expect(resolveSupportedProtocolsFromQuas(['V1_HAR_SQ_9.2.90_*'])).toEqual(['harmonypad', 'harmony'])
+    expect(resolveSupportedProtocolsFromQuas(['V1_HAR_SQ_9.2.71_*'])).toEqual([])
     expect(resolveSupportedProtocolsFromQuas(['V1_MAC_*', 'V1_WAT_*'])).toEqual(['macos', 'watch'])
     expect(resolveSupportedProtocolsFromQuas(['*'])).toEqual([...ALL_PROTOCOL_IDS])
     expect(resolveSupportedProtocolsFromQuas([])).toEqual([])

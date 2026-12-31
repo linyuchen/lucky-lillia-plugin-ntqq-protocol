@@ -1,7 +1,7 @@
 import { DirectProtocolClient } from './client'
 import { Cmd } from './cmd'
 import { getLogger } from '../../support/logger'
-import { AppInfo, DeviceInfo } from './appInfo'
+import { AppInfo, getDeviceNameForGuid } from './appInfo'
 import { getActiveProfile, isMobileFamily } from './profiles'
 import { getCachedMobileDevice } from './mobile/device'
 import type { SyncCursor } from './syncCursor'
@@ -64,7 +64,7 @@ function buildRegisterDeviceInfo(guid?: Buffer): Buffer {
   const mobileDev = isMobileFamily(profile.family)
     ? getCachedMobileDevice(profile.name, guid?.toString('hex'))
     : null
-  const devName = mobileDev?.deviceName || DeviceInfo.devName
+  const devName = mobileDev?.deviceName || getDeviceNameForGuid(guid)
   const osDisplay = mobileDev && profile.mobile
     ? `${profile.mobile.osDisplayPrefix} ${mobileDev.osVer}`
     : profile.systemKernel
@@ -227,6 +227,19 @@ export async function registerOnline(client: DirectProtocolClient, cursor?: Sync
 
   const message = parseRegisterResponse(resp.payload) || 'ok'
   return message
+}
+
+export function buildUnRegister(guid: Buffer): Buffer {
+  return Buffer.concat([
+    protoVarintField(1, 1),
+    protoMessageField(2, buildRegisterDeviceInfo(guid)),
+    protoVarintField(3, 0),
+  ])
+}
+
+export async function unregisterOffline(client: DirectProtocolClient, timeoutMs = 3000): Promise<void> {
+  const payload = buildUnRegister(client.getGuid())
+  await client.sendCommand(Cmd.Session.UnRegister, payload, undefined, timeoutMs)
 }
 
 export async function sendHeartbeat(client: DirectProtocolClient): Promise<void> {

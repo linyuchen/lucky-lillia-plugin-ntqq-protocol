@@ -6,7 +6,7 @@ const logger = getLogger('login')
 import { EncryptType } from './packet'
 import { TlvWriter, tlvUnpack, writeBytes16, writeString16 } from './tlv'
 import { teaEncrypt, teaDecrypt } from './tea'
-import { AppInfo, DeviceInfo } from './appInfo'
+import { AppInfo, DeviceInfo, getDeviceNameForGuid } from './appInfo'
 import { getActiveProfile } from './profiles'
 import { buildWatchFetchFrame, buildWatchPollFrame, buildWatchLoginFrame } from './watch/request'
 import { loadWatchDevice } from './watch/qimei'
@@ -169,7 +169,7 @@ export async function fetchQrCode(client: DirectProtocolClient): Promise<QrCodeR
 
   tlv.addTlvUint32(0x66, getActiveProfile().ssoVersionTransEmp)
 
-  tlv.addTlv(0xD1, buildTlvD1())
+  tlv.addTlv(0xD1, buildTlvD1(client.getGuid()))
 
   const bodyParts: Buffer[] = []
   const appIdBuf = Buffer.alloc(4)
@@ -267,7 +267,7 @@ export async function loginWithQrResult(
   tlv.addTlv(0x106, qrResult.tempPassword)
 
   const innerTlv = new TlvWriter()
-  innerTlv.addTlv(0x16E, Buffer.from(DeviceInfo.devName))
+  innerTlv.addTlv(0x16E, Buffer.from(getDeviceNameForGuid(client.getGuid())))
   innerTlv.addTlv(0x147, buildTlv147())
   innerTlv.addTlv(0x128, buildTlv128(client))
   innerTlv.addTlv(0x124, buildTlv124())
@@ -448,9 +448,9 @@ function buildTlv100(): Buffer {
   return buf
 }
 
-function buildTlvD1(): Buffer {
+function buildTlvD1(guid?: Buffer): Buffer {
   const devType = Buffer.from(DeviceInfo.devType)
-  const devName = Buffer.from(DeviceInfo.devName)
+  const devName = Buffer.from(getDeviceNameForGuid(guid))
   const systemParts: Buffer[] = []
   systemParts.push(encodeProtoString(1, devType))
   systemParts.push(encodeProtoString(2, devName))

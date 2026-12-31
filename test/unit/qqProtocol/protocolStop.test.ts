@@ -38,6 +38,10 @@ vi.mock('../../../src/qqProtocol/direct-lib/authTokenWatcher', () => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: vi.fn(() => Buffer.alloc(16)),
+  loadAccountGuidSync: vi.fn(() => Buffer.alloc(16)),
+  saveAccountGuidSync: vi.fn(),
+  loadProtocolGuidSync: vi.fn(() => Buffer.alloc(16)),
+  resolveInitialGuidSync: vi.fn(() => Buffer.alloc(16)),
   overwriteMachineGuid: vi.fn(),
   deleteMachineGuid: vi.fn(),
 }))

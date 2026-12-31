@@ -213,7 +213,7 @@ function isMobileNtKernelCmd(cmd: string): boolean {
   )
 }
 
-// iOS 9.3.5 reserve (LuckyLillia.Sign/src/iOS/PoC/src/frame.rs):
+// iOS 9.5.0 reserve (LuckyLillia.Sign/src/iOS/PoC-9.5.0/src/frame.rs):
 //   f9=1 [f12=qimei36||guid] [!login&&!o3: f14=1] [!o3: f15=TraceParent(00-..-01)] [!o3&&uid: f16=uid]
 //   f18=0 f19=1 f20=3 f21=(isO3 ? 0 : ntKernel ? 34 : 2) f23={1:"client_conn_seq",2:connTs} [f24=SecInfo] f26=100 f28=3 f34=1
 export function buildIosReservedField(
@@ -247,8 +247,9 @@ export function buildIosReservedField(
   return Buffer.concat(parts)
 }
 
-// HarmonyOS 9.2.71 reserve (LuckyLillia.Sign/src/Harmony/PoC/src/frame.rs, libmsf_kit.so sub_3C31B8):
-//   同 iOS, 但 f12 仅发真实注册的 qimei36 (不回落 guid), 且 f21 按 isO3 / sign / NT kernel cmd 设置 bit5(32) 与 bit1(2): 0/2/32/34
+// HarmonyOS 9.2.90 reserve (LuckyLillia.Sign/src/Harmony/PoC-9.2.90/src/frame.rs, libmsf_kit.so sub_5231B8):
+//   同 iOS, 但 f12 仅发真实注册的 qimei36 (不回落 guid), f16 在 uid 非空时发出 (含 enc=1 的 SA2;
+//   非会话命令 ESK / SsoReport / login.ecdh.* 由调用方清空 ctx.uid), f21 按 isO3 / sign / NT kernel cmd 设 0/2/32/34
 export function buildHarmonyReservedField(
   cmd: string,
   qimei36: string,
@@ -262,7 +263,7 @@ export function buildHarmonyReservedField(
   if (qimei36) parts.push(encodeString(12, qimei36))
   if (!loginFamily && !isO3) parts.push(encodeVarintField(14, 1))
   if (!isO3) parts.push(encodeString(15, generateTraceParent('00', '01')))
-  if (!isO3 && uid) parts.push(encodeString(16, uid))
+  if (uid) parts.push(encodeString(16, uid))
   parts.push(encodeVarintField(18, 0))
   parts.push(encodeVarintField(19, 1))
   parts.push(encodeVarintField(20, 3))

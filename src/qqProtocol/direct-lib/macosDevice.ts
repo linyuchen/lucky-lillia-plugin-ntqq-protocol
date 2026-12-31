@@ -1,20 +1,18 @@
-// macOS 设备身份 (qimei36 + device_pb) 存在 data/macos_device.json: qimei 取号是一次真实的设备注册, 不能每次启动都取。
-// ESK / A2Establish / SA2 用同一份 device_pb, 且跟 wtlogin / SSO 是同一个 machine guid 派生, 混用会被当嵌合体拒
+// Per-GUID macOS device identity (qimei36 + device_pb) stored under `<hostDataDir>/macos-devices/<guidHex>.json`.
+// ESK / A2Establish / SA2 share the same device_pb derived from the session's GUID so QQ sees one consistent device.
 
-import { promises as fs } from 'node:fs'
+import { promises as fs, existsSync, readFileSync } from 'node:fs'
 import * as path from 'node:path'
+import { getHostDataDir, DATA_DIR } from '../../support/globalVars'
 import { getLogger } from '../../support/logger'
 import { getNativeAddon } from '../../native'
-import { loadMachineGuid } from './machineGuid'
+import { loadProtocolGuidSync } from './machineGuid'
 
 const logger = getLogger('macos-device')
 
-const DEFAULT_FILE = path.resolve('data/macos_device.json')
-
 interface MacosDeviceFile {
-  /// StarTrail 取号拿到的 36 位, 进 device_pb k31。
+  guid?: string
   qimei36: string
-  /// 组这份 device_pb 时用的 QUA。QUA 变了要重组 (k32 在里面)。
   qua: string
   devicePbHex: string
 }
@@ -24,10 +22,46 @@ export interface MacosDevice {
   devicePbHex: string
 }
 
-let cache: MacosDevice | null = null
-let inflight: Promise<MacosDevice> | null = null
+const cache = new Map<string, MacosDevice>()
+const inflight = new Map<string, Promise<MacosDevice>>()
 
-async function readFileIfUsable(file: string, qua: string): Promise<MacosDevice | null> {
+function defaultDeviceFile(seedHex: string): string {
+  return path.join(getHostDataDir(), 'macos-devices', `${seedHex}.json`)
+}
+
+function readLegacyRootGuidHex(): string | null {
+  try {
+    const legacy = path.join(getHostDataDir(), 'machine_guid.bin')
+    if (!existsSync(legacy)) return null
+    const buf = readFileSync(legacy)
+    return buf.length === 16 ? buf.toString('hex') : null
+  } catch {
+    return null
+  }
+}
+
+async function readLegacyMacosDeviceIfMatching(seedHex: string): Promise<Partial<MacosDeviceFile> | null> {
+  const candidates = [
+    path.join(getHostDataDir(), 'macos_device.json'),
+    path.join(DATA_DIR, 'macos_device.json'),
+  ]
+  const legacyGuidHex = readLegacyRootGuidHex()
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(await fs.readFile(candidate, 'utf-8')) as Partial<MacosDeviceFile>
+      if (!parsed.qimei36) continue
+      const matchesGuid = parsed.guid
+        ? parsed.guid.toLowerCase() === seedHex
+        : (legacyGuidHex !== null && legacyGuidHex === seedHex)
+      if (matchesGuid) return parsed
+    } catch {
+      // ignore missing/unreadable legacy files
+    }
+  }
+  return null
+}
+
+async function readFileIfUsable(file: string, qua: string, seedHex: string): Promise<MacosDevice | null> {
   let raw: string
   try {
     raw = await fs.readFile(file, 'utf-8')
@@ -43,6 +77,7 @@ async function readFileIfUsable(file: string, qua: string): Promise<MacosDevice 
     return null
   }
   if (!parsed.qimei36 || !parsed.devicePbHex) return null
+  if (parsed.guid && parsed.guid.toLowerCase() !== seedHex) return null
   if (parsed.qua !== qua) {
     logger.info(`[MacosDevice] QUA 变了 (${parsed.qua} -> ${qua}), 重组 device_pb (qimei 复用)`)
     return null
@@ -50,23 +85,30 @@ async function readFileIfUsable(file: string, qua: string): Promise<MacosDevice 
   return { qimei36: parsed.qimei36, devicePbHex: parsed.devicePbHex }
 }
 
-async function build(file: string, qua: string): Promise<MacosDevice> {
+async function build(file: string, qua: string, seedHex: string, allowLegacyFallback: boolean): Promise<MacosDevice> {
   const proxy = getNativeAddon()
   if (typeof proxy.getMacosQimei !== 'function' || typeof proxy.buildMacosDevicePb !== 'function') {
     throw new Error('LuckyLillia.NTQQ.node 过旧 (缺 getMacosQimei / buildMacosDevicePb), 请重新 build 并 sync:plugin')
   }
 
-  const cached = await readFileIfUsable(file, qua)
+  const cached = await readFileIfUsable(file, qua, seedHex)
   if (cached) return cached
-
-  const seedHex = (await loadMachineGuid()).toString('hex')
 
   let qimei36 = ''
   try {
     const prev = JSON.parse(await fs.readFile(file, 'utf-8')) as Partial<MacosDeviceFile>
-    if (prev.qimei36) qimei36 = prev.qimei36
+    if (prev.qimei36 && (!prev.guid || prev.guid.toLowerCase() === seedHex)) {
+      qimei36 = prev.qimei36
+    }
   } catch {
-    // 没有旧文件 / 读不动: 下面重新取号
+    // file missing or unreadable
+  }
+  if (!qimei36 && allowLegacyFallback) {
+    const legacy = await readLegacyMacosDeviceIfMatching(seedHex)
+    if (legacy?.qimei36) {
+      qimei36 = legacy.qimei36
+      logger.info(`[MacosDevice] migrated legacy qimei36 for ${seedHex.slice(0, 8)}`)
+    }
   }
   if (!qimei36) {
     qimei36 = (await proxy.getMacosQimei({ seedHex, qua })).qimei36
@@ -75,30 +117,46 @@ async function build(file: string, qua: string): Promise<MacosDevice> {
 
   const devicePbHex = proxy.buildMacosDevicePb({ seedHex, qua, q36: qimei36 })
 
-  const out: MacosDeviceFile = { qimei36, qua, devicePbHex }
+  const out: MacosDeviceFile = { guid: seedHex, qimei36, qua, devicePbHex }
   await fs.mkdir(path.dirname(file), { recursive: true }).catch(() => {})
   await fs.writeFile(file, JSON.stringify(out, null, 2))
   logger.info(`[MacosDevice] device_pb ${devicePbHex.length / 2}B -> ${file}`)
   return { qimei36, devicePbHex }
 }
 
-/** 首次联网取号 (走本机出口), 之后读盘; 并发调用共享一次取号 */
-export async function getMacosDevice(qua: string, filePath: string = DEFAULT_FILE): Promise<MacosDevice> {
-  if (cache) return cache
-  if (inflight) return inflight
-  const file = path.resolve(filePath)
-  inflight = build(file, qua)
+/**
+ * Load or register the macOS device identity for `guid`.
+ * Accepts `(qua, guid?, filePath?)` or legacy `(qua, filePath)`.
+ */
+export async function getMacosDevice(
+  qua: string,
+  guidOrFilePath?: Buffer | string,
+  explicitFilePath?: string,
+): Promise<MacosDevice> {
+  const guid = Buffer.isBuffer(guidOrFilePath) ? guidOrFilePath : loadProtocolGuidSync('macos')
+  const seedHex = guid.toString('hex').toLowerCase()
+  const customFile = typeof guidOrFilePath === 'string' ? guidOrFilePath : explicitFilePath
+  const file = path.resolve(customFile ?? defaultDeviceFile(seedHex))
+  const cacheKey = `${file}:${seedHex}:${qua}`
+
+  const hit = cache.get(cacheKey)
+  if (hit) return hit
+  const pending = inflight.get(cacheKey)
+  if (pending) return pending
+
+  const job = build(file, qua, seedHex, !customFile)
     .then((d) => {
-      cache = d
+      cache.set(cacheKey, d)
       return d
     })
     .finally(() => {
-      inflight = null
+      inflight.delete(cacheKey)
     })
-  return inflight
+  inflight.set(cacheKey, job)
+  return job
 }
 
 export function _resetMacosDeviceCacheForTest(): void {
-  cache = null
-  inflight = null
+  cache.clear()
+  inflight.clear()
 }

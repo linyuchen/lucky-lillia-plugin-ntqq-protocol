@@ -1,6 +1,6 @@
 import { createHash, randomInt } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { getHostDataDir } from '../../../support/globalVars'
 import { getLogger } from '../../../support/logger'
 import { getNativeAddon } from '../../../native'
@@ -52,15 +52,18 @@ function makeFreshBlobClockNs(): string {
   return (ms * 1_000_000n + sub).toString()
 }
 
-function deviceFilePath(): string {
+function deviceFilePath(guidHex: string): string {
+  return join(getHostDataDir(), 'watch-devices', `${guidHex}.json`)
+}
+
+function legacyDeviceFilePath(): string {
   return join(getHostDataDir(), 'watch_device.json')
 }
 
 /** Synchronously return the last loaded Watch device info if available. */
 export function getCachedWatchDevice(guidHex?: string): WatchDeviceInfo | null {
   if (guidHex) {
-    const exact = deviceCache.get(guidHex.toLowerCase())
-    if (exact) return exact
+    return deviceCache.get(guidHex.toLowerCase()) ?? null
   }
   const first = deviceCache.values().next()
   return first.done ? null : first.value
@@ -107,20 +110,31 @@ async function loadOrInitWatchDevice(
   guidHex: string,
   opts: { registerOnline?: boolean; filePath?: string },
 ): Promise<WatchDeviceInfo> {
-  const file = opts.filePath ?? deviceFilePath()
+  const file = opts.filePath ?? deviceFilePath(guidHex)
   const registerOnline = opts.registerOnline ?? true
 
   let parsed: Partial<WatchDeviceFile> = {}
+  let dirty = false
   try {
     const raw = await fs.readFile(file, 'utf-8')
     parsed = JSON.parse(raw) as Partial<WatchDeviceFile>
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
       logger.warn(`[WatchDevice] failed to read ${file}, regenerating: ${(e as Error).message}`)
+    } else if (!opts.filePath) {
+      // One-time compatibility read from pre-isolation watch_device.json if GUID matches.
+      try {
+        const legacy = JSON.parse(await fs.readFile(legacyDeviceFilePath(), 'utf-8')) as Partial<WatchDeviceFile>
+        if (legacy.guid?.toLowerCase() === guidHex) {
+          parsed = legacy
+          dirty = true
+        }
+      } catch {
+        // ignore missing/unreadable legacy file
+      }
     }
   }
 
-  let dirty = false
   if (parsed.guid?.toLowerCase() !== guidHex) {
     parsed.guid = guidHex
     parsed.qimei16 = ''
@@ -188,7 +202,7 @@ async function loadOrInitWatchDevice(
         qimei36: parsed.qimei36 || '',
         deviceBlobClockNs: out.deviceBlobClockNs,
       }
-      await fs.mkdir(getHostDataDir(), { recursive: true }).catch(() => {})
+      await fs.mkdir(dirname(file), { recursive: true }).catch(() => {})
       await fs.writeFile(file, JSON.stringify(toSave, null, 2), 'utf-8')
     } catch (e) {
       logger.warn(`[WatchDevice] failed to persist ${file}: ${(e as Error).message}`)

@@ -4,7 +4,7 @@
 // (mirroring macosDevice.ts) so QIMEI/O3 secrets never live in open-source TypeScript.
 
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { getHostDataDir } from '../../../support/globalVars'
 import { getLogger } from '../../../support/logger'
 import { getNativeAddon } from '../../../native'
@@ -43,15 +43,18 @@ function defaultDeviceName(guid: Buffer): string {
   return `LuckyLillia-${guid.subarray(0, 3).toString('hex')}`
 }
 
-function deviceFilePath(protocolName: string): string {
+function deviceFilePath(protocolName: string, guidHex: string): string {
+  return join(getHostDataDir(), 'mobile-devices', `${protocolName}-${guidHex}.json`)
+}
+
+function legacyDeviceFilePath(protocolName: string): string {
   return join(getHostDataDir(), `${protocolName}_device.json`)
 }
 
 /** Synchronously return the last loaded mobile device for `protocolName` (for reserve f12 lookup). */
 export function getCachedMobileDevice(protocolName: string, guidHex?: string): MobileDevice | null {
   if (guidHex) {
-    const exact = cache.get(`${protocolName}:${guidHex}`)
-    if (exact) return exact
+    return cache.get(`${protocolName}:${guidHex}`) ?? null
   }
   for (const [k, v] of cache) {
     if (k.startsWith(`${protocolName}:`)) return v
@@ -89,7 +92,7 @@ async function loadOrInitMobileDevice(
   opts: { registerOnline?: boolean; filePath?: string },
 ): Promise<MobileDevice> {
   const guidHex = guid.toString('hex')
-  const file = opts.filePath ?? deviceFilePath(profile.name)
+  const file = opts.filePath ?? deviceFilePath(profile.name, guidHex)
   const registerOnline = opts.registerOnline ?? true
   const mobile = profile.mobile
   if (!mobile || (profile.family !== 'ios' && profile.family !== 'harmony')) {
@@ -97,16 +100,26 @@ async function loadOrInitMobileDevice(
   }
 
   let parsed: Partial<MobileDeviceFile> = {}
+  let dirty = false
   try {
     const raw = await fs.readFile(file, 'utf-8')
     parsed = JSON.parse(raw) as Partial<MobileDeviceFile>
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
       logger.warn(`[MobileDevice] failed to read ${file}, regenerating: ${(e as Error).message}`)
+    } else if (!opts.filePath) {
+      try {
+        const legacy = JSON.parse(await fs.readFile(legacyDeviceFilePath(profile.name), 'utf-8')) as Partial<MobileDeviceFile>
+        if (legacy.guid?.toLowerCase() === guidHex) {
+          parsed = legacy
+          dirty = true
+        }
+      } catch {
+        // ignore missing/unreadable legacy file
+      }
     }
   }
 
-  let dirty = false
   if (parsed.guid && parsed.guid !== guidHex) {
     parsed.qimei36 = ''
     parsed.devicePbHex = ''
@@ -208,7 +221,7 @@ async function loadOrInitMobileDevice(
 
   if (dirty) {
     try {
-      await fs.mkdir(getHostDataDir(), { recursive: true })
+      await fs.mkdir(dirname(file), { recursive: true })
       await fs.writeFile(file, JSON.stringify(out, null, 2))
     } catch (e) {
       logger.warn(`[MobileDevice] persist ${file} failed: ${(e as Error).message}`)

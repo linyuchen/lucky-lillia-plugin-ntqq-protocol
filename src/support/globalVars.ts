@@ -11,11 +11,17 @@ export const STATE_DIR = path.join(DATA_DIR, 'state')
 
 // Cross-instance plugin data dir (`ctx.storage.dir('host')` -> `data/plugin-data/@luckylillia-dev+plugin-nt-protocol/`)
 let hostDataDir: string = path.join(DATA_DIR, 'plugin-data', PLUGIN_DATA_KEY)
-// Per-instance plugin temp dir (`ctx.storage.dir('global')/temp` -> `data/instances/<instance>/plugin-data/@luckylillia-dev+plugin-nt-protocol/shared/temp/`)
-let tempDir: string = path.join(hostDataDir, 'temp')
+// Per-instance plugin data dir (`ctx.storage.dir('global')` -> `data/instances/<instance>/plugin-data/@luckylillia-dev+plugin-nt-protocol/shared/`)
+let instanceDataDir: string = hostDataDir
+// Per-instance plugin temp dir (`ctx.storage.dir('global')/temp`)
+let tempDir: string = path.join(instanceDataDir, 'temp')
 
 export function getHostDataDir(): string {
   return hostDataDir
+}
+
+export function getInstanceDataDir(): string {
+  return instanceDataDir
 }
 
 export function getDbDir(): string {
@@ -95,12 +101,15 @@ export async function initPluginStorage(
       hostDataDir = path.join(DATA_DIR, 'plugin-data', PLUGIN_DATA_KEY)
     }
     try {
-      tempDir = path.join(await storage.dir('global'), 'temp')
+      instanceDataDir = await storage.dir('global')
+      tempDir = path.join(instanceDataDir, 'temp')
     } catch {
+      instanceDataDir = hostDataDir
       tempDir = path.join(hostDataDir, 'temp')
     }
   } else {
     hostDataDir = path.join(DATA_DIR, 'plugin-data', PLUGIN_DATA_KEY)
+    instanceDataDir = hostDataDir
     tempDir = path.join(hostDataDir, 'temp')
   }
   ensureRuntimeDirectories()

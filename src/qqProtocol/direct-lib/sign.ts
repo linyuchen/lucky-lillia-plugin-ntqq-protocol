@@ -165,9 +165,9 @@ export async function requestSign(
   }
 
   const guidHex = guid?.toString('hex') ?? ''
-  // watch 的 sign 绑设备: device32 从 machine guid 派生, 跟 wtlogin 是同一台设备
+  // watch 的 sign 绑设备: device32 从当前会话 guid 派生, 跟 wtlogin 是同一台设备
   const device32Hex = getActiveProfile().family === 'watch'
-    ? device32FromGuid(loadMachineGuidSync()).toString('hex')
+    ? device32FromGuid(guid ?? loadMachineGuidSync()).toString('hex')
     : undefined
 
   // 调用前打, native 抛错时也留得下现场
@@ -237,7 +237,7 @@ export async function acquireSignToken(
   switch (getProtocol()) {
     case 'macos':
       // Given a live ESK only A2+SA2 run; without one (the client's ESK failed) all three steps run.
-      return macosEsk ? acquireMacosA2Token(qua, macosEsk) : acquireMacosSignToken(qua)
+      return macosEsk ? acquireMacosA2Token(qua, macosEsk, opts?.guid) : acquireMacosSignToken(qua, opts?.guid)
     case 'linux':
       return acquireLinuxSignToken(uin, qua)
     case 'windows': {
@@ -406,10 +406,10 @@ export async function signLinuxXwidBurst(args: {
  * 三步全跑的兜底路径, 正常是 acquireMacosEskOnly (登录前) + acquireMacosA2Token (登录后)。A2Establish 的 token
  * 为空就继续用 ESK 的通道; SA2 必须跟 A2Establish 传同一个 tsMs。拿不到 token 返空串而不是抛: sign 不依赖它
  */
-async function acquireMacosSignToken(qua: string): Promise<{ token: string; ttlSecs: number }> {
+async function acquireMacosSignToken(qua: string, guid?: Buffer): Promise<{ token: string; ttlSecs: number }> {
   ensureMacosO3Exports()
   const proxy = getNativeAddon()
-  const { devicePbHex } = await getMacosDevice(qua)
+  const { devicePbHex } = await getMacosDevice(qua, guid)
   const esk = await proxy.getMacosEskToken!({ devicePbHex, tsMs: Date.now() })
   logger.debug(`[SignToken][macos] ESK token=${esk.token ? esk.token.length + 'B' : '空'} ttl=${esk.ttlSecs}s`)
   const login = await proxy.getMacosLoginToken!({ devicePbHex, tsMs: Date.now() })
@@ -429,10 +429,10 @@ function ensureMacosO3Exports(): void {
 }
 
 /** Real clients send ESK once per connection, before trans_emp; it is re-run on a new connection or once the TTL lapses. */
-export async function acquireMacosEskOnly(qua: string): Promise<MacosEskState> {
+export async function acquireMacosEskOnly(qua: string, guid?: Buffer): Promise<MacosEskState> {
   if (!inited) throw new Error('sign not initialized')
   ensureMacosO3Exports()
-  const { devicePbHex } = await getMacosDevice(qua)
+  const { devicePbHex } = await getMacosDevice(qua, guid)
   const esk = await getNativeAddon().getMacosEskToken!({ devicePbHex, tsMs: Date.now() })
   const ttlSecs = esk.ttlSecs || DEFAULT_TOKEN_TTL_SECS
   logger.debug(`[SignToken][macos] ESK token=${esk.token ? esk.token.length + 'B' : 'empty'} ttl=${ttlSecs}s`)
@@ -440,9 +440,9 @@ export async function acquireMacosEskOnly(qua: string): Promise<MacosEskState> {
 }
 
 /** A2Establish 建成就切到新通道, 否则沿用 ESK 通道 */
-async function acquireMacosA2Token(qua: string, esk: MacosEskState): Promise<{ token: string; ttlSecs: number }> {
+async function acquireMacosA2Token(qua: string, esk: MacosEskState, guid?: Buffer): Promise<{ token: string; ttlSecs: number }> {
   ensureMacosO3Exports()
-  const { devicePbHex } = await getMacosDevice(qua)
+  const { devicePbHex } = await getMacosDevice(qua, guid)
   const login = await getNativeAddon().getMacosLoginToken!({ devicePbHex, tsMs: Date.now() })
   const token = login.token || esk.token
   const ttlSecs = login.ttlSecs || esk.ttlSecs || DEFAULT_TOKEN_TTL_SECS

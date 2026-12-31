@@ -111,6 +111,58 @@ describe('Mobile crypto / native device delegation / NTLogin', () => {
       })
       expect(nativeMock.getHarmonyQimei).not.toHaveBeenCalled()
       expect(nativeMock.buildMobileDevicePb).not.toHaveBeenCalled()
+
+      // Stale persisted 9.2.71 device file rebuilds device_pb with 9.2.90 constants while reusing qimei36.
+      const legacyFile = join(dir, 'harmony_legacy_device.json')
+      await fs.writeFile(legacyFile, JSON.stringify({
+        guid: guid.toString('hex'),
+        qua: 'V1_HAR_SQ_9.2.71_3494_APP_D',
+        qimei36: 'fff2b52f191c5f3eafdf971c40001b71ab1b',
+        xwid: '',
+        devicePbHex: 'deadbeef',
+        deviceName: 'LuckyLillia-111111',
+        osVer: '5.0.0',
+        model: 'HUAWEI Mate 60 Pro',
+      }))
+      _resetMobileDeviceCacheForTest()
+      nativeMock.getHarmonyQimei.mockClear()
+      nativeMock.buildMobileDevicePb.mockClear()
+      const upgraded = await getMobileDevice(HARMONY_PHONE_PROFILE, guid, { filePath: legacyFile })
+      expect(upgraded.qimei36).toBe('fff2b52f191c5f3eafdf971c40001b71ab1b')
+      expect(upgraded.devicePbHex).toBe('0a03120138')
+      expect(nativeMock.getHarmonyQimei).not.toHaveBeenCalled()
+      expect(nativeMock.buildMobileDevicePb).toHaveBeenCalledWith(expect.objectContaining({
+        platform: 'harmony',
+        qua: 'V1_HAR_SQ_9.2.90_3696_APP_D',
+        ptVersion: '9.2.90',
+        buildVer: '7735',
+        q36: 'fff2b52f191c5f3eafdf971c40001b71ab1b',
+      }))
+
+      // Stale persisted iOS 9.3.5 device file rebuilds device_pb with 9.5.0 constants while reusing qimei36.
+      const iosLegacyFile = join(dir, 'ipad_legacy_device.json')
+      await fs.writeFile(iosLegacyFile, JSON.stringify({
+        guid: guid.toString('hex'),
+        qua: 'V1_IPH_SQ_9.3.5_1_APP_A',
+        qimei36: '11223344556677889900aabbccddeeff1234',
+        xwid: '',
+        devicePbHex: 'deadbeef',
+        deviceName: 'LuckyLillia-111111',
+        osVer: '18.3',
+        model: 'iPad14,5',
+      }))
+      _resetMobileDeviceCacheForTest()
+      nativeMock.buildMobileDevicePb.mockClear()
+      const iosUpgraded = await getMobileDevice(IPAD_PROFILE, guid, { filePath: iosLegacyFile })
+      expect(iosUpgraded.qimei36).toBe('11223344556677889900aabbccddeeff1234')
+      expect(iosUpgraded.devicePbHex).toBe('0a03120132')
+      expect(nativeMock.buildMobileDevicePb).toHaveBeenCalledWith(expect.objectContaining({
+        platform: 'ios',
+        qua: 'V1_IPH_SQ_9.5.0_1_APP_A',
+        ptVersion: '9.5.0',
+        buildVer: '9.5.0.606',
+        q36: '11223344556677889900aabbccddeeff1234',
+      }))
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }
@@ -159,8 +211,13 @@ describe('Mobile crypto / native device delegation / NTLogin', () => {
     const head = pbFirstBytes(pwDec, 1)!
     const body = pbFirstBytes(pwDec, 2)!
     const devPb = pbFirstBytes(head, 2)!
+    const appPb = pbFirstBytes(head, 3)!
     expect(pbFirstBytes(devPb, 1)?.toString('utf-8')).toBe('PLATFORM_HARMONY')
     expect(pbFirstU64(devPb, 3)).toBe(8n)
+    expect(pbFirstBytes(appPb, 1)?.toString('utf-8')).toBe('9.2.90')
+    expect(pbFirstU64(appPb, 2)).toBe(16n)
+    expect(pbFirstBytes(appPb, 3)?.toString('utf-8')).toBe('com.tencent.qq')
+    expect(pbFirstBytes(appPb, 5)?.toString('utf-8')).toBe('V1_HAR_SQ_9.2.90_3696_APP_D')
     expect(pbFirstBytes(body, 3)?.toString('utf-8')).toBe('succ_sig')
 
     const ndWire = buildNewDeviceLoginRequest(kex, HARMONY_PAD_PROFILE, dev, '123456', 'ck1', Buffer.alloc(0), Buffer.from('succ_sig'))
@@ -168,7 +225,13 @@ describe('Mobile crypto / native device delegation / NTLogin', () => {
 
     const easyWire = buildEasyLoginRequest(kex, IPAD_PROFILE, { ...dev, model: 'iPad14,5' }, '123456', Buffer.alloc(64, 0xaa))
     const easyDec = unwrapEcdhForward(kex, easyWire)!
-    expect(pbFirstU64(pbFirstBytes(pbFirstBytes(easyDec, 1)!, 2)!, 3)).toBe(1n)
+    const iosHead = pbFirstBytes(easyDec, 1)!
+    const iosAppPb = pbFirstBytes(iosHead, 3)!
+    expect(pbFirstU64(pbFirstBytes(iosHead, 2)!, 3)).toBe(1n)
+    expect(pbFirstBytes(iosAppPb, 1)?.toString('utf-8')).toBe('9.5.0')
+    expect(pbFirstU64(iosAppPb, 2)).toBe(16n)
+    expect(pbFirstBytes(iosAppPb, 3)?.toString('utf-8')).toBe('com.tencent.mqq')
+    expect(pbFirstBytes(iosAppPb, 5)?.toString('utf-8')).toBe('V1_IPH_SQ_9.5.0_1_APP_A')
 
     // Desktop NTLogin (Linux / macOS / Windows) uses f3 forward envelope + PLATFORM_{WINDOWS=4,MAC=5,LINUX=7}
     for (const [deskProfile, expectedPlatform] of [

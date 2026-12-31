@@ -16,6 +16,7 @@ vi.mock('../../../src/support/utils/environment', async (importOriginal) => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: () => Buffer.alloc(16, 0x33),
+  resolveInitialGuidSync: () => Buffer.alloc(16, 0x33),
 }))
 
 vi.mock('../../../src/native', () => ({
@@ -35,7 +36,7 @@ vi.mock('../../../src/qqProtocol/direct-lib/mobile/device', async (importOrigina
       xwid: '',
       devicePbHex: '0a03120132',
       deviceName: `LuckyLillia-${profile.name}`,
-      osVer: profile.name.startsWith('i') ? '18.3' : '5.0.0',
+      osVer: profile.name.startsWith('i') ? '18.5' : '5.0.0',
       model: profile.name === 'ipad' ? 'iPad14,5' : 'HUAWEI MatePad Pro',
     })),
   }
@@ -43,7 +44,7 @@ vi.mock('../../../src/qqProtocol/direct-lib/mobile/device', async (importOrigina
 
 vi.mock('../../../src/qqProtocol/direct-lib/sign', () => ({
   requestSign: vi.fn(async () => ({
-    sign: Buffer.alloc(54, 0xee),
+    sign: Buffer.alloc(96, 0xee),
     token: Buffer.alloc(0),
     extra: Buffer.alloc(16, 0xdd),
   })),

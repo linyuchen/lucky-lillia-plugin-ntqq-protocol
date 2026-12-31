@@ -42,6 +42,7 @@ export const Cmd = {
 
   Session: {
     InfoSync: 'trpc.msg.register_proxy.RegisterProxy.SsoInfoSync',
+    UnRegister: 'trpc.qq_new_tech.status_svc.StatusService.UnRegister',
     Heartbeat: 'trpc.qq_new_tech.status_svc.StatusService.SsoHeartBeat',
     HeartbeatAlive: 'Heartbeat.Alive',        // type-13 包, 不走 sendCommand
     SetStatus: 'trpc.qq_new_tech.status_svc.StatusService.SetStatus',

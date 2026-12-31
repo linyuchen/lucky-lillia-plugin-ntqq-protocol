@@ -1,5 +1,5 @@
 // Mobile NTLogin protocol (`trpc.login.ecdh.EcdhService.*`) and interactive verification helpers
-// for iOS (9.3.5) and HarmonyOS (9.2.71):
+// for iOS (9.5.0) and HarmonyOS (9.2.90):
 //   - SsoKeyExchange (P-256 ECDH + dual AES-256-GCM -> 32B session_key + ticket)
 //   - SsoNTLoginGetSaltList
 //   - SsoNTLoginPasswordLogin (GenerateClientA1 + optional captcha f2 / new_device_sig f3)
@@ -7,7 +7,7 @@
 //   - SsoNTLoginEasyLogin (passwordless session refresh with saved A1 ticket)
 //   - 140022008 ProofWater slider captcha (WebUI embedded TCaptcha + console-link relay + manual fallback)
 //   - 140022010 NewDevice QR confirm (oidb.tim.qq.com/v3/oidbinterface/oidb_0xc9e_8)
-// Mirrors LuckyLillia.Sign/src/{CommonPoC/src/kex.rs,iOS/PoC/src/ntlogin.rs,Harmony/PoC/src/{ntlogin.rs,verify.rs}}.
+// Mirrors LuckyLillia.Sign/src/{CommonPoC/src/kex.rs,iOS/PoC-9.5.0/src/ntlogin.rs,Harmony/PoC-9.2.90/src/{ntlogin.rs,verify.rs}}.
 
 import { randomBytes, type ECDH } from 'node:crypto'
 import { pbBytes, pbString, pbVarint } from '../pbCodec'
@@ -550,6 +550,11 @@ export async function fetchCaptchaRelayResult(verifyUrl: string): Promise<Captch
     await resp.body?.cancel()
     if (resp.status === 404) return { status: 'pending' }
     throw new Error(`HTTP ${resp.status}`)
+  }
+  const contentType = resp.headers?.get?.('content-type') || ''
+  if (contentType && !contentType.toLowerCase().includes('application/json')) {
+    await resp.body?.cancel()
+    return { status: 'pending' }
   }
   const data = await resp.json() as { ticket?: unknown; randstr?: unknown; randStr?: unknown } | null
   const ticket = typeof data?.ticket === 'string' ? data.ticket.trim() : ''

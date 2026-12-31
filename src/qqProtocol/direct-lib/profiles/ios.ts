@@ -1,8 +1,8 @@
 import type { ProtocolProfile } from './types'
 import { WTLOGIN_SERVER_PUB_192K1 } from './linux'
 
-// iOS QQ 9.3.5 (9.3.5.609) constants verified from QQ.app/QQ (ARM64 Mach-O).
-// Source: LuckyLillia.Sign/src/iOS/PoC/src/appinfo.rs.
+// iOS QQ 9.5.0 (9.5.0.606) constants verified from QQ.app/QQ (ARM64 Mach-O).
+// Source: LuckyLillia.Sign/src/iOS/PoC-9.5.0/src/appinfo.rs.
 const IOS_SSO_HEAD_FIELD12 = 0x20027635
 const IOS_SSO_FIXED_HEADER = Buffer.from([0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0x00])
 
@@ -13,7 +13,7 @@ function makeIosProfile(isPhone: boolean): ProtocolProfile {
     loginMethod: 'password',
 
     appId: 16,
-    subAppId: isPhone ? 537364155 : 537364166, // 0x200786BB (iPhone) / 0x200786C6 (iPad)
+    subAppId: isPhone ? 537412119 : 537412130, // 0x20084217 (iPhone) / 0x20084222 (iPad)
     appIdQrCode: 16,
     mainSigMap: 169742560,
     subSigMap: 0x10400,
@@ -22,21 +22,21 @@ function makeIosProfile(isPhone: boolean): ProtocolProfile {
     ssoVersion: 22,
     ssoVersionTransEmp: 22,
     appClientVersion: 0,
-    qua: 'V1_IPH_SQ_9.3.5_1_APP_A',
+    qua: 'V1_IPH_SQ_9.5.0_1_APP_A',
     packageName: 'com.tencent.mqq',
-    ptVersion: '9.3.5',
+    ptVersion: '9.5.0',
     wtLoginSdk: '6.0.0.2564',
     ntLoginType: 1,
-    currentVersion: '9.3.5.609',
-    buildVer: '9.3.5.609',
+    currentVersion: '9.5.0.606',
+    buildVer: '9.5.0.606',
     sdkBuildTime: 0,
 
     os: 'iOS',
     kernel: 'Darwin',
     vendorOs: 'ios',
     devType: isPhone ? 'iPhone' : 'iPad',
-    osVer: isPhone ? 'iOS 18.3' : 'iPadOS 18.3',
-    systemKernel: isPhone ? 'iOS 18.3' : 'iPadOS 18.3',
+    osVer: isPhone ? 'iOS 18.5' : 'iPadOS 18.5',
+    systemKernel: isPhone ? 'iOS 18.5' : 'iPadOS 18.5',
     vendorName: '',
     vendorOsName: 'ios',
     imPlat: 1,
@@ -59,7 +59,7 @@ function makeIosProfile(isPhone: boolean): ProtocolProfile {
       ntAppName: 'com.tencent.mqq',
       ntPlatform: 1,
       defaultModel: isPhone ? 'iPhone16,2' : 'iPad14,5',
-      defaultOsVer: '18.3',
+      defaultOsVer: '18.5',
       screenMetrics: isPhone ? ['1290', '2796', '460'] : ['2048', '2732', '264'],
       osDisplayPrefix: isPhone ? 'iOS' : 'iPadOS',
     },

@@ -34,6 +34,9 @@ export function UserMixin<T extends abstract new (...args: any[]) => QQProtocolB
       })
       const res = await this.sendPB(Cmd.User.FetchInfoByUin, data)
       const decoded = Oidb.Base.decode(Buffer.from(res.pb, 'hex'))
+      if (decoded.errorCode !== 0) {
+        throw new Error(`fetchUserInfoByUin(${uin}) failed: errorCode=${decoded.errorCode} ${decoded.errorMsg}`)
+      }
       return Oidb.FetchUserInfoResp.decode(decoded.body)
     }
 
@@ -65,6 +68,9 @@ export function UserMixin<T extends abstract new (...args: any[]) => QQProtocolB
       })
       const res = await this.sendPB(Cmd.User.FetchInfoByUin, data)
       const decoded = Oidb.Base.decode(Buffer.from(res.pb, 'hex'))
+      if (decoded.errorCode !== 0) {
+        throw new Error(`fetchUserInfoByUid(${uid}) failed: errorCode=${decoded.errorCode} ${decoded.errorMsg}`)
+      }
       return Oidb.FetchUserInfoResp.decode(decoded.body)
     }
 

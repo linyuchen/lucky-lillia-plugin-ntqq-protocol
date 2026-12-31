@@ -13,6 +13,7 @@ const WHITELIST = new Set([
   'trpc.o3.ecdh_access.EcdhAccess.SsoSecureA2Establish',
   'trpc.o3.ecdh_access.EcdhAccess.SsoSecureA2Access',
   'trpc.msg.register_proxy.RegisterProxy.SsoInfoSync',
+  'trpc.qq_new_tech.status_svc.StatusService.UnRegister',
   'trpc.qq_new_tech.status_svc.StatusService.SsoHeartBeat',
   'Heartbeat.Alive',
   'trpc.o3.report.Report.SsoReport',

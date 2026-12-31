@@ -4,7 +4,10 @@ import { parseServicePacket, EncryptType } from '../../../src/qqProtocol/direct-
 import { teaEncrypt } from '../../../src/qqProtocol/direct-lib/tea'
 import { DirectProtocolClient } from '../../../src/qqProtocol/direct-lib/client'
 
-vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({ loadMachineGuidSync: () => Buffer.alloc(16, 0x11) }))
+vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
+  loadMachineGuidSync: () => Buffer.alloc(16, 0x11),
+  resolveInitialGuidSync: () => Buffer.alloc(16, 0x11),
+}))
 
 const key = Buffer.alloc(16, 0x12)
 function int32(n: number) { const b = Buffer.alloc(4); b.writeInt32BE(n); return b }

@@ -34,6 +34,10 @@ vi.mock('../../../src/qqProtocol/direct-lib/authTokenWatcher', () => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: vi.fn(() => Buffer.alloc(16)),
+  loadAccountGuidSync: vi.fn(() => Buffer.alloc(16)),
+  saveAccountGuidSync: vi.fn(),
+  loadProtocolGuidSync: vi.fn(() => Buffer.alloc(16)),
+  resolveInitialGuidSync: vi.fn(() => Buffer.alloc(16)),
   overwriteMachineGuid: vi.fn(),
   deleteMachineGuid: vi.fn(),
 }))
@@ -184,6 +188,13 @@ describe('captcha relay helpers', () => {
     await expect(fetchCaptchaRelayResult(VERIFY_URL)).resolves.toEqual({ status: 'pending' })
     expect(pending.bodyUsed).toBe(true)
     expect(fetchMock).toHaveBeenCalledWith(buildCaptchaRelayResultUrl(VERIFY_URL), expect.anything())
+
+    const htmlPending = new Response('<!doctype html><html></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    })
+    fetchMock.mockResolvedValueOnce(htmlPending)
+    await expect(fetchCaptchaRelayResult(VERIFY_URL)).resolves.toEqual({ status: 'pending' })
 
     fetchMock.mockResolvedValueOnce(httpResponse(200, { ticket: ` ${RELAY_TICKET.ticket} `, randstr: RELAY_TICKET.randstr }))
     await expect(fetchCaptchaRelayResult(VERIFY_URL)).resolves.toEqual({

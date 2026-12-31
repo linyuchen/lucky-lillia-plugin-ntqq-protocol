@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: () => Buffer.alloc(16, 0x11),
+  resolveInitialGuidSync: () => Buffer.alloc(16, 0x11),
 }))
 
 import { DirectProtocolClient, SessionInfo } from '../../../src/qqProtocol/direct-lib/client'

@@ -14,8 +14,8 @@ export type ProtocolLoginMethod = 'qr' | 'password'
 //   linux   = Linux 3.2.28/3.2.35 抓包布局
 //   macos   = f9,f12,f14,f15,f16,f18-21,f23,f24,f26,f28,f34
 //   watch   = nt + f12(qimei36)/21(=32)/26(=100) (Android NT marker)
-//   ios     = iOS 9.3.5 布局 (f9,f12=qimei36/guid,f14,f15,f16,f18..21,f23,f24,f26=100,f28=3,f34=1)
-//   harmony = HarmonyOS 9.2.71 布局 (同 iOS, f12 仅在真实 qimei36 非空时发, f21 按签名/o3 设 0/2/32/34)
+//   ios     = iOS 9.5.0 布局 (f9,f12=qimei36/guid,f14,f15,f16,f18..21,f23,f24,f26=100,f28=3,f34=1)
+//   harmony = HarmonyOS 9.2.90 布局 (同 iOS, f12 仅在真实 qimei36 非空时发, f16 按 enc=1 会话带 uid 含 SA2, f21 按签名/o3 设 0/2/32/34)
 export type ReserveVariant = 'nt' | 'linux' | 'macos' | 'watch' | 'ios' | 'harmony'
 
 export type WtLoginCurve = 'secp192k1' | 'secp256r1'

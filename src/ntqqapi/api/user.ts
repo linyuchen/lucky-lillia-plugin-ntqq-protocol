@@ -196,19 +196,34 @@ export class NTUserApi extends Service {
 
   async getSelfNick(refresh = true) {
     if (!refresh && this.ctx.qqProtocol.selfInfo.nick) return this.ctx.qqProtocol.selfInfo.nick
+    const selfUin = +this.ctx.qqProtocol.selfInfo.uin
+    const selfUid = this.ctx.qqProtocol.selfInfo.uid
     let nick = ''
-    if (this.ctx.qqProtocol.selfInfo.uin) {
+    if (selfUin) {
       try {
-        nick = (await this.getUserByUin(+this.ctx.qqProtocol.selfInfo.uin)).nick
+        const user = await this.getUserByUin(selfUin)
+        if (!user.uin || user.uin === selfUin) {
+          nick = user.nick
+        } else {
+          this.ctx.logger.warn(`getSelfNick(byUin) uin mismatch: expected=${selfUin} got=${user.uin}`)
+        }
       } catch (e) {
-        if (!this.ctx.qqProtocol.selfInfo.uid) throw e
+        if (!selfUid) throw e
       }
     }
-    if (!nick && this.ctx.qqProtocol.selfInfo.uid) {
-      nick = (await this.getUserByUid(this.ctx.qqProtocol.selfInfo.uid)).nick
+    if (!nick && selfUid) {
+      const user = await this.getUserByUid(selfUid)
+      // Require exact UIN match on UID fallback so a stale/misattributed selfUid never overwrites selfInfo.nick.
+      if (!selfUin || (user.uin && user.uin === selfUin)) {
+        nick = user.nick
+      } else {
+        this.ctx.logger.warn(`getSelfNick(byUid) uin mismatch: expected=${selfUin} got=${user.uin} uid=${selfUid}`)
+      }
     }
-    this.ctx.qqProtocol.selfInfo.nick = nick
-    return nick
+    if (nick) {
+      this.ctx.qqProtocol.selfInfo.nick = nick
+    }
+    return nick || this.ctx.qqProtocol.selfInfo.nick
   }
 
   async setSelfStatus(status: number, extStatus: number, batteryStatus: number) {

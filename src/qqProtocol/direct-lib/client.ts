@@ -7,9 +7,9 @@ import { requestSign, setupSign, setSignMachineGuid, acquireSignToken, acquireMa
 import { loadWatchDevice } from './watch/qimei'
 import { getMacosDevice } from './macosDevice'
 import type { PersistedSession } from './session'
-import { AppInfo, DeviceInfo } from './appInfo'
+import { AppInfo, getDeviceNameForGuid } from './appInfo'
 import { getActiveProfile, isMobileFamily, supportsPasswordLogin } from './profiles'
-import { loadMachineGuidSync } from './machineGuid'
+import { resolveInitialGuidSync } from './machineGuid'
 import { getNativeAddon } from '../../native'
 import { getMobileDevice, type MobileDevice } from './mobile/device'
 import {
@@ -54,6 +54,8 @@ export interface DirectClientConfig {
   uin?: number
   /** 'cf' (默认) / 'china' */
   cdn?: string
+  /** Optional explicit 16B device GUID for this client session. */
+  guid?: Buffer
 }
 
 // Per client: the profile is only settled once the client is created
@@ -125,7 +127,9 @@ export class DirectProtocolClient extends EventEmitter {
     const profile = getActiveProfile()
     this.profileName = profile.name
     this.config = { ...defaultConfig(), ...config }
-    this.guid = loadMachineGuidSync()
+    this.guid = config.guid && config.guid.length === 16
+      ? Buffer.from(config.guid)
+      : resolveInitialGuidSync(profile.name, config.uin ? String(config.uin) : undefined)
     this.conn = new TcpConnection()
     // watch wtlogin 用 P-256, 桌面用 secp192k1
     this.ecdhKeyPair = profile.family === 'watch' ? generateWatchEcdhKeyPair() : generateEcdhKeyPair()
@@ -185,7 +189,7 @@ export class DirectProtocolClient extends EventEmitter {
   }
 
   /** Refresh cached profile metadata & ECDH keys when switching protocols across remounts on the shared client. */
-  syncProfile(): boolean {
+  syncProfile(nextGuid?: Buffer): boolean {
     const profile = getActiveProfile()
     if (this.profileName === profile.name) return false
     this.clearSession()
@@ -204,6 +208,12 @@ export class DirectProtocolClient extends EventEmitter {
     this.config.subAppId = AppInfo.subAppId
     this.config.ssoVersion = AppInfo.ssoVersion
     this.config.buildVer = AppInfo.buildVer
+    const resolvedGuid = nextGuid && nextGuid.length === 16
+      ? Buffer.from(nextGuid)
+      : resolveInitialGuidSync(profile.name, this.config.uin ? String(this.config.uin) : undefined)
+    if (!resolvedGuid.equals(this.guid)) {
+      this.setGuid(resolvedGuid)
+    }
     this.ecdhKeyPair = profile.family === 'watch' ? generateWatchEcdhKeyPair() : generateEcdhKeyPair()
     recordKey('ecdh.privateKey', this.ecdhKeyPair.privateKey, 'wtlogin ECDH, per client instance')
     recordKey('ecdh.publicKey', this.ecdhKeyPair.publicKey, 'sent in the wtlogin frame head')
@@ -337,7 +347,7 @@ export class DirectProtocolClient extends EventEmitter {
     }
     return {
       guid: this.guid,
-      deviceName: DeviceInfo.devName,
+      deviceName: getDeviceNameForGuid(this.guid),
       model: profile.devType,
     }
   }
@@ -373,7 +383,7 @@ export class DirectProtocolClient extends EventEmitter {
     if (live) return live
     const epoch = this.connEpoch
     try {
-      const esk = await acquireMacosEskOnly(AppInfo.qua)
+      const esk = await acquireMacosEskOnly(AppInfo.qua, this.guid)
       // The connection closed while ESK was in flight; its channel must not leak into the next one.
       if (epoch !== this.connEpoch) return null
       this.macosEskState = esk
@@ -761,10 +771,17 @@ export class DirectProtocolClient extends EventEmitter {
   }
 
   setGuid(guid: Buffer): void {
-    this.guid = guid
+    if (this.guid.equals(guid)) return
+    this.guid = Buffer.from(guid)
     this.mobileDevice = null
     this.mobileDeviceProfile = null
-    setSignMachineGuid(guid)
+    this.macosEskState = null
+    this.mobileEskState = null
+    this.watchEskState = null
+    clearMobileO3Channel()
+    clearWatchO3Channel()
+    recordKey('device.guid', this.guid, 'machine guid')
+    setSignMachineGuid(this.guid)
   }
 
   /** native sign 是进程单例, relay 只绑第一个 client: 换 token / uin 只能原地改, 不能重建 client */
@@ -917,7 +934,7 @@ export class DirectProtocolClient extends EventEmitter {
     if (getActiveProfile().name !== 'macos' || !this.session || !this.config.authToken) return
     let qimei36 = ''
     try {
-      qimei36 = (await getMacosDevice(AppInfo.qua)).qimei36
+      qimei36 = (await getMacosDevice(AppInfo.qua, this.guid)).qimei36
     } catch {
       // 没有 qimei 也照发
     }
@@ -928,7 +945,7 @@ export class DirectProtocolClient extends EventEmitter {
   async macosEasyLogin(persisted: PersistedSession): Promise<{ session: SessionInfo; a1106Hex: string } | null> {
     if (getActiveProfile().name !== 'macos' || !persisted.tempPassword) return null
     await this.acquirePreLoginToken()
-    const q36 = await getMacosDevice(AppInfo.qua).then((d) => d.qimei36).catch(() => undefined)
+    const q36 = await getMacosDevice(AppInfo.qua, this.guid).then((d) => d.qimei36).catch(() => undefined)
     const t = await runMacosEasyLogin({
       uin: persisted.uin,
       guidHex: persisted.guid,
@@ -1051,7 +1068,7 @@ export class DirectProtocolClient extends EventEmitter {
           uin,
           AppInfo.qua,
           esk,
-          (isMobile || isWatch) ? { guid: this.guid, currentToken: this.session?.signToken12B || esk?.token } : undefined,
+          { guid: this.guid, currentToken: (isMobile || isWatch) ? (this.session?.signToken12B || esk?.token) : undefined },
         )
         if (this.session) {
           this.session.signToken12B = token

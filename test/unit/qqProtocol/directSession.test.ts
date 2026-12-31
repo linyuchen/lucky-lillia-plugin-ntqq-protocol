@@ -11,7 +11,7 @@ import {
   type LoginResult,
 } from '../../../src/qqProtocol/direct-lib/login'
 import { deleteMachineGuid } from '../../../src/qqProtocol/direct-lib/machineGuid'
-import { registerOnline, startHeartbeat } from '../../../src/qqProtocol/direct-lib/online'
+import { registerOnline, unregisterOffline, startHeartbeat } from '../../../src/qqProtocol/direct-lib/online'
 import {
   deleteSession,
   loadSession,
@@ -41,6 +41,10 @@ vi.mock('../../../src/qqProtocol/direct-lib/authTokenWatcher', () => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: vi.fn(() => Buffer.alloc(16)),
+  loadAccountGuidSync: vi.fn(() => Buffer.alloc(16)),
+  saveAccountGuidSync: vi.fn(),
+  loadProtocolGuidSync: vi.fn(() => Buffer.alloc(16)),
+  resolveInitialGuidSync: vi.fn(() => Buffer.alloc(16)),
   overwriteMachineGuid: vi.fn(),
   deleteMachineGuid: vi.fn(),
 }))
@@ -78,6 +82,7 @@ vi.mock('../../../src/qqProtocol/direct-lib/login', () => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/online', () => ({
   registerOnline: vi.fn(async () => 'ok'),
+  unregisterOffline: vi.fn(async () => {}),
   startHeartbeat: vi.fn(() => vi.fn()),
 }))
 
@@ -990,5 +995,32 @@ describe('reconnect and QR refresh after dropping offline', () => {
 
     expect(protocol.selfInfo.online).toBe(true)
     expect(doInitSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends UnRegister before disconnecting on logout and still cleans up if UnRegister fails', async () => {
+    const order: string[] = []
+    vi.spyOn(client, 'isConnected', 'get').mockReturnValue(true)
+    vi.spyOn(client, 'isLoggedIn', 'get').mockReturnValue(true)
+    vi.mocked(unregisterOffline).mockImplementationOnce(async () => {
+      order.push('unregister')
+    })
+    const clearSpy = vi.spyOn(client, 'clearSession').mockImplementation(() => { order.push('clearSession') })
+    const discSpy = vi.spyOn(client, 'disconnect').mockImplementation(() => { order.push('disconnect') })
+    const stopHb = vi.fn(() => { order.push('stopHeartbeat') })
+    ;(protocol as any).directStopHeartbeat = stopHb
+
+    await protocol.logout()
+
+    expect(order).toEqual(['stopHeartbeat', 'unregister', 'clearSession', 'disconnect'])
+    expect(protocol.selfInfo.online).toBe(false)
+
+    // Failure in UnRegister must not block local logout
+    protocol.selfInfo.online = true
+    vi.mocked(unregisterOffline).mockRejectedValueOnce(new Error('timeout'))
+    await protocol.logout()
+
+    expect(clearSpy).toHaveBeenCalledTimes(2)
+    expect(discSpy).toHaveBeenCalledTimes(2)
+    expect(protocol.selfInfo.online).toBe(false)
   })
 })

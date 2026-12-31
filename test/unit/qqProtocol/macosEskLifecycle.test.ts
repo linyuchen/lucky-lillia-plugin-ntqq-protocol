@@ -11,6 +11,7 @@ vi.mock('../../../src/support/utils/environment', async (importOriginal) => ({
 
 vi.mock('../../../src/qqProtocol/direct-lib/machineGuid', () => ({
   loadMachineGuidSync: () => Buffer.alloc(16, 0x11),
+  resolveInitialGuidSync: () => Buffer.alloc(16, 0x11),
 }))
 
 vi.mock('../../../src/qqProtocol/direct-lib/sign', () => ({

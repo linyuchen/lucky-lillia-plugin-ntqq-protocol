@@ -46,7 +46,7 @@ vi.mock('../../../src/qqProtocol/direct-lib/mobile/device', () => ({
     xwid: '',
     devicePbHex: 'bb',
     deviceName: 'LuckyLillia-test',
-    osVer: '18.3',
+    osVer: '18.5',
     model: 'iPad14,5',
   }),
 }))

@@ -6,6 +6,7 @@ import {
   pollQrCode,
   loginWithQrResult,
   registerOnline,
+  unregisterOffline,
   startHeartbeat,
   getCorrectUin,
   QrCodeState,
@@ -20,8 +21,8 @@ import {
   loadSyncCursor,
 } from './direct-lib'
 import type { QrCodeResult, QrPollResult, SessionInfo } from './direct-lib'
-import { getCdn, getAuthTokenPageUrl } from '../support/utils/environment'
-import { overwriteMachineGuid } from './direct-lib/machineGuid'
+import { getCdn, getAuthTokenPageUrl, getProtocol } from '../support/utils/environment'
+import { loadAccountGuidSync, resolveInitialGuidSync, saveAccountGuidSync } from './direct-lib/machineGuid'
 import { getActiveProfile, isMobileFamily, supportsPasswordLogin, supportsQrLogin } from './direct-lib/profiles'
 import { updateAuthToken } from './direct-lib/sign'
 import { md5 } from './direct-lib/mobile/crypto'
@@ -293,6 +294,18 @@ export class DirectQQProtocol extends QQProtocolBase {
       if (!client) {
         throw new Error('签名授权 Token 未配置或尚未验证通过，请先配置 auth_token')
       }
+      // Switch to this account's persistent GUID before connecting/ESK/KEX so each account & platform stays isolated
+      // and repeated logins for the same account reuse the exact same device identity.
+      const protocol = getProtocol()
+      const existingSession = loadSession(uin)
+      const targetGuid = existingSession?.guid
+        ? Buffer.from(existingSession.guid, 'hex')
+        : loadAccountGuidSync(protocol, uin)
+      saveAccountGuidSync(protocol, uin, targetGuid)
+      if (!targetGuid.equals(client.getGuid())) {
+        if (client.isConnected) client.disconnect()
+        client.setGuid(targetGuid)
+      }
       if (!client.isConnected) await client.connect()
       if (this.passwordLoginToken !== myToken || this.disposed) return this.getPasswordLoginState()
 
@@ -503,6 +516,9 @@ export class DirectQQProtocol extends QQProtocolBase {
             console.log('===================================================================\n')
             this.logger.info(`[MobileLogin] 需要新设备验证 (140022010): ${qr.qrUrl}`)
           } else {
+            this.logger.warn(
+              `[MobileLogin] 新设备验证 (140022010) 缺少二维码参数 (hasJumpUrl=${Boolean(jumpUrl)}, devSig=${tickets.newDeviceCheckSig.length}B, uinToken=${tickets.uinToken.length}B)，回退手动验证`,
+            )
             manualFallback = true
           }
         } catch (e) {
@@ -685,6 +701,7 @@ export class DirectQQProtocol extends QQProtocolBase {
     }
 
     this.logger.info(`[MobileLogin] Login successful! UIN=${finalUin} UID=${tickets.uid} nick="${tickets.nick}"`)
+    saveAccountGuidSync(getProtocol(), finalUin, client.getGuid())
     saveSession(session, Buffer.alloc(0), client.getGuid(), a1ToSave, tickets.nick)
     this.directStopHeartbeat = startHeartbeat(client)
     void client.startSsoReport()
@@ -709,8 +726,18 @@ export class DirectQQProtocol extends QQProtocolBase {
     this.initToken++
     this.passwordLoginToken++
     this.pwFlow = null
+    this.clearPasswordPollTimer()
     this.resetPasswordLoginState('idle')
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null }
+    if (this.directStopHeartbeat) { this.directStopHeartbeat(); this.directStopHeartbeat = null }
+    if (this.directClient?.isConnected && this.directClient.isLoggedIn) {
+      try {
+        await unregisterOffline(this.directClient, 3000)
+        this.logger.info('[QQ Server] UnRegister sent')
+      } catch (e) {
+        this.logger.warn('[QQ Server] UnRegister failed (continuing local logout): %s', (e as Error).message)
+      }
+    }
     this.directClient?.clearSession()
     this.directClient?.disconnect()
     this.runtimeUinOverride = null
@@ -718,7 +745,7 @@ export class DirectQQProtocol extends QQProtocolBase {
     this.resetQrState()
     const logoutToken = this.initToken
     await this.clearLogin()
-    if (!this.disposed && logoutToken === this.initToken) this.ensureQrLoop()
+    if (!this.disposed && logoutToken === this.initToken && this.canQrLogin()) this.ensureQrLoop()
   }
 
   protected async fetchFreshQrCode(): Promise<{ qrcodeUrl: string; pngBase64: string; expireTimeSec: number; sig: string } | null> {
@@ -856,21 +883,30 @@ export class DirectQQProtocol extends QQProtocolBase {
     const specifiedUin = this.runtimeUinOverride || this.loginOptions.autoLoginUin || undefined
     if (specifiedUin) {
       this.logger.info('Specified login uin: %s, will try %s', specifiedUin, getSessionFilePathForUin(specifiedUin))
-    } else {
+    } else if (this.canQrLogin()) {
       this.logger.info('No uin specified, will perform fresh QR login (session will be saved as %s)', getSessionFilePathForUin('<uin>'))
+    } else {
+      this.logger.info('No uin specified, waiting for password login (session will be saved as %s)', getSessionFilePathForUin('<uin>'))
     }
     const persisted = loadSession(specifiedUin)
+    const protocol = getProtocol()
 
-    // guid 以 session 为准
+    // Per-protocol, per-account GUID: reuse persisted session GUID when available, otherwise resolve
+    // a dedicated GUID for `(protocol, specifiedUin)` or the instance's stable per-protocol GUID.
+    const targetGuid = persisted?.guid
+      ? Buffer.from(persisted.guid, 'hex')
+      : resolveInitialGuidSync(protocol, specifiedUin)
     if (persisted) {
-      overwriteMachineGuid(Buffer.from(persisted.guid, 'hex'))
+      saveAccountGuidSync(protocol, persisted.uin, targetGuid)
     }
 
     // 签握手命令要 uin, 但只在有 session 时预先给, 扫码全程不需要。指定了 uin 却没有可用 session 时把它交给 init,
     // SDK 会立刻用这个还没登记的 uin 打 /api/sign/e -> 403 -> exit(1), 所以丢掉它走扫码
     if (specifiedUin && !persisted) {
       this.logger.info(
-        'Specified uin %s has no usable session; dropping it and doing a fresh QR login (it will enroll via wtlogin.login)',
+        this.canQrLogin()
+          ? 'Specified uin %s has no usable session; dropping it and doing a fresh QR login (it will enroll via wtlogin.login)'
+          : 'Specified uin %s has no usable session; waiting for password login',
         specifiedUin,
       )
     }
@@ -890,17 +926,17 @@ export class DirectQQProtocol extends QQProtocolBase {
         botVersion: `LLBot_${version}`,
         uin: uinArg,
         cdn: getCdn(),
+        guid: targetGuid,
       })
       this.bindDirectClientEvents(this.directClient)
     } else {
-      this.directClient.syncProfile()
+      this.directClient.syncProfile(targetGuid)
       this.directClient.setAuthToken(authToken)
       this.directClient.setUin(uinArg)
       this.directClient.clearSession()
-      // 从别的机器导入的账号 guid 不同, 同步 client 和 native sign 的设备指纹
-      if (persisted) {
-        const g = Buffer.from(persisted.guid, 'hex')
-        if (!g.equals(this.directClient.getGuid())) this.directClient.setGuid(g)
+      if (!targetGuid.equals(this.directClient.getGuid())) {
+        if (this.directClient.isConnected) this.directClient.disconnect()
+        this.directClient.setGuid(targetGuid)
       }
     }
 
@@ -1026,7 +1062,11 @@ export class DirectQQProtocol extends QQProtocolBase {
         clearTimeout(this.reconnectTimer)
         this.reconnectTimer = null
       }
-      // Remove only the rejected account's credentials; retain the device identity and native client.
+      // Remove only the rejected account's credentials; retain the device identity and native client
+      // so re-scanning for the same account reuses the exact same GUID.
+      if (uin) {
+        saveAccountGuidSync(getProtocol(), uin, client.getGuid())
+      }
       deleteSession(uin)
       this.runtimeUinOverride = null
       this.qrPollToken++
@@ -1170,6 +1210,7 @@ export class DirectQQProtocol extends QQProtocolBase {
     if (this.qrPollToken !== myToken || client.getSession() !== session) return
 
     this.logger.info(`Login successful! UID: ${loginResult.uid}, nick: "${loginResult.nick}"`)
+    saveAccountGuidSync(getProtocol(), String(uin), client.getGuid())
     saveSession(session, pollResult.tgtgtKey!, client.getGuid(), loginResult.tempPassword, loginResult.nick)
 
     this.directStopHeartbeat = startHeartbeat(client)
