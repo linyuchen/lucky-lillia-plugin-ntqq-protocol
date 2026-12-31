@@ -1,2 +1,2 @@
 /** Protocol package version sent in diagnostic metadata. */
-export const version = '1.3.2'
+export const version = '1.4.0'
