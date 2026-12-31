@@ -25,6 +25,8 @@ import {
   GroupWholeMuteEvent,
   GroupMuteEvent,
   GroupAdminChangedEvent,
+  GroupOwnerChangedEvent,
+  GroupCallEvent,
   PinChangedEvent,
   GroupMessageReactionEvent,
   GroupEssenceMessageChangedEvent,
@@ -32,6 +34,7 @@ import {
   PttTransResultEvent,
   KickedOfflineEvent,
   MessageCreatedEvent,
+  OfflineMessageCreatedEvent,
   ChatType,
   MessageSentEvent,
   StatusChangedEvent,
@@ -40,8 +43,12 @@ import {
 import { logSummaryMessage } from './log'
 import { setFFMpegPath } from '../support/utils/ffmpeg'
 import { registerDispatcher } from './dispatcher'
+import { OfflineSync } from './offlineSync'
 import { noop } from 'cosmokit'
 import { CARD_SIGN_URL, signCard, signCards } from '../support/utils/sign'
+import { parseUnsignedMusicCard } from '../support/utils/musicCard'
+import { parseUnsignedLinkCard } from '../support/utils/linkCard'
+import { parseUnsignedMiniAppCard } from '../support/utils/miniAppCard'
 import { collectElementTempFiles } from './entities'
 
 declare module 'cordis' {
@@ -53,6 +60,7 @@ declare module 'cordis' {
     'qq/raw': (input: { cmd: string, payload: Buffer }) => void
 
     'nt/message-created': (input: MessageCreatedEvent) => void
+    'nt/offline-message-created': (input: OfflineMessageCreatedEvent) => void
     'nt/message-deleted': (input: MessageDeletedEvent) => void
     'nt/message-sent': (input: MessageSentEvent) => void
     'nt/group-join-request': (input: GroupJoinRequestEvent) => void
@@ -64,6 +72,8 @@ declare module 'cordis' {
     'nt/group-nudge': (input: GroupNudgeEvent) => void
     'nt/group-name-changed': (input: GroupNameChangedEvent) => void
     'nt/group-admin-changed': (input: GroupAdminChangedEvent) => void
+    'nt/group-owner-changed': (input: GroupOwnerChangedEvent) => void
+    'nt/group-call': (input: GroupCallEvent) => void
     'nt/group-message-reaction': (input: GroupMessageReactionEvent) => void
     'nt/group-essence-message-changed': (input: GroupEssenceMessageChangedEvent) => void
     'nt/group-whole-mute': (input: GroupWholeMuteEvent) => void
@@ -95,20 +105,34 @@ class Core extends Service {
   public messageReceivedCount = 0
   public messageSentCount = 0
   public lastMessageTime = 0
+  public readonly offlineSync: OfflineSync
 
   constructor(protected ctx: Context, public config: Core.Config) {
     super(ctx, 'app')
+    this.offlineSync = new OfflineSync(ctx)
   }
 
   async [Service.init]() {
     this.start()
-    return noop
+    return () => {
+      void this.offlineSync.touchOnlineWatermark()
+      this.offlineSync.dispose()
+      this.ctx.qqProtocol.releaseInfoSyncConsumer?.()
+    }
+  }
+
+  public getPendingOfflineMessages(): OfflineMessageCreatedEvent[] {
+    return this.offlineSync.getPendingOfflineMessages()
   }
 
   public start() {
     this.startupTime = Math.trunc(Date.now() / 1000)
     this.registerListener()
-    registerDispatcher(this.ctx)
+    registerDispatcher(this.ctx, this.offlineSync)
+    const earlyPushes = this.ctx.qqProtocol.claimEarlyInfoSyncPushes?.() ?? []
+    for (const payload of earlyPushes) {
+      this.offlineSync.handleInfoSyncPush(payload)
+    }
     setFFMpegPath(this.config.ffmpeg || '')
     this.ctx.on('llob/config-updated', input => {
       Object.assign(this.config, input)
@@ -144,8 +168,24 @@ class Core extends Service {
       if (!sendElements.length) {
         throw new Error('消息体无法解析，请检查是否发送了不支持的消息类型')
       }
-      // A card without the server's token shows on PC but not on phones
-      if (CARD_SIGN_URL) await signCards(sendElements, json => signCard(CARD_SIGN_URL, json))
+      // A card without the server's token shows on PC but not on phones: prefer built-in self-signing
+      // for miniapp/music/link cards, falling back to external CARD_SIGN_URL when configured.
+      await signCards(sendElements, async (json) => {
+        const canSelfSign = !!(
+          parseUnsignedMiniAppCard(json)
+          || parseUnsignedMusicCard(json)
+          || parseUnsignedLinkCard(json)
+        )
+        if (canSelfSign) {
+          try {
+            return await ctx.ntMsgApi.signCard(json, peer)
+          } catch (e) {
+            if (!CARD_SIGN_URL) throw e
+            ctx.logger.warn(`卡片内置自签失败，回退至外置签名服务 CARD_SIGN_URL：${(e as Error).message}`)
+          }
+        }
+        return CARD_SIGN_URL ? await signCard(CARD_SIGN_URL, json) : json
+      })
       const returnMsg = await ctx.ntMsgApi.sendMsg(peer, sendElements, groupMsgMask)
       this.messageSentCount++
       if (returnMsg.chatType !== ChatType.Group) {
@@ -165,6 +205,7 @@ class Core extends Service {
   private registerListener() {
     this.ctx.on('nt/message-created', (data) => {
       this.ctx.store.addMsgCache(data.message)
+      this.ctx.store.createMsgShortId(data.message)
       this.lastMessageTime = data.message.msgTime
       this.messageReceivedCount++
       logSummaryMessage(this.ctx, data.message)
@@ -172,6 +213,15 @@ class Core extends Service {
 
     this.ctx.on('nt/message-sent', (data) => {
       this.ctx.store.addMsgCache(data.message)
+      this.ctx.store.createMsgShortId(data.message)
+    })
+
+    this.ctx.on('nt/offline-message-created', (data) => {
+      logSummaryMessage(this.ctx, data.message)
+    })
+
+    this.ctx.on('protocol/disconnect', () => {
+      void this.offlineSync.touchOnlineWatermark()
     })
   }
 }

@@ -34,7 +34,36 @@ declare module '@cordisjs/plugin-database' {
       peerUid: string
       groupCode: number
     }
+    sync_cursor: {
+      key: string
+      groupLastMsgTime: number
+      c2cLastMsgTime: number
+      lastOnlineAt: number
+      c2cCookieHex: string
+      lastC2cCookieHex: string
+    }
+    peer_sync_state: {
+      chatType: number
+      peerUid: string
+      lastSeq: number
+      lastMsgTime: number
+    }
   }
+}
+
+export interface StoredSyncCursor {
+  groupLastMsgTime: number
+  c2cLastMsgTime: number
+  lastOnlineAt: number
+  c2cCookieHex: string
+  lastC2cCookieHex: string
+}
+
+export interface PeerSyncState {
+  chatType: ChatType
+  peerUid: string
+  lastSeq: number
+  lastMsgTime: number
 }
 
 export interface MsgInfo {
@@ -49,6 +78,8 @@ class Store extends Service {
   private ids: Map<string, number>
   private messages: Map<string, RawMessage>
   private msgTimestamps: Map<string, number>
+  private peerSyncCache: Map<string, PeerSyncState>
+  private dbReady: Promise<void> = Promise.resolve()
   private sweepTimer?: () => void
 
   constructor(protected ctx: Context, public config: Store.Config) {
@@ -57,18 +88,24 @@ class Store extends Service {
     this.ids = new Map()
     this.messages = new Map()
     this.msgTimestamps = new Map()
+    this.peerSyncCache = new Map()
   }
 
   async [Service.init]() {
     this.start()
+    await this.dbReady
     return noop
   }
 
   start() {
-    this.initDatabase().catch(e => this.ctx.logger.error(e))
+    this.dbReady = this.initDatabase().catch(e => this.ctx.logger.error(e))
     this.ctx.on('llob/config-updated', async input => {
       this.config = { msgCacheExpire: input.msgCacheExpire! }
     })
+  }
+
+  public waitReady(): Promise<void> {
+    return this.dbReady
   }
 
   private async initDatabase() {
@@ -115,6 +152,24 @@ class Store extends Service {
     }, {
       primary: 'peerUid'
     })
+    this.ctx.model.extend('sync_cursor', {
+      key: 'string(32)',
+      groupLastMsgTime: 'unsigned(10)',
+      c2cLastMsgTime: 'unsigned(10)',
+      lastOnlineAt: 'unsigned(10)',
+      c2cCookieHex: 'string(256)',
+      lastC2cCookieHex: 'string(256)'
+    }, {
+      primary: 'key'
+    })
+    this.ctx.model.extend('peer_sync_state', {
+      chatType: 'unsigned',
+      peerUid: 'string(24)',
+      lastSeq: 'unsigned(10)',
+      lastMsgTime: 'unsigned(10)'
+    }, {
+      primary: ['chatType', 'peerUid']
+    })
   }
 
   /**
@@ -137,6 +192,50 @@ class Store extends Service {
       return `${meta.chatType}-${pair}-${meta.msgRandom}`
     }
     return `${meta.chatType}-${meta.peerUid}-${meta.msgSeq}-${meta.msgRandom}`
+  }
+
+  public buildMsgDedupKey(meta: {
+    msgId: string
+    msgSeq: number
+    msgRandom: number
+    peerUid: string
+    senderUid: string
+    chatType: ChatType
+  }): string {
+    return this.buildShortIdKey(meta)
+  }
+
+  public computeMsgShortId(meta: {
+    msgId: string
+    msgSeq: number
+    msgRandom: number
+    peerUid: string
+    senderUid: string
+    chatType: ChatType
+  }): number {
+    const cacheKey = this.buildShortIdKey(meta)
+    const existing = this.ids.get(cacheKey)
+    if (existing !== undefined) return existing
+    return createHash('md5').update(cacheKey).digest().readInt32BE()
+  }
+
+  public async hasMsgShortId(meta: {
+    msgId: string
+    msgSeq: number
+    msgRandom: number
+    peerUid: string
+    senderUid: string
+    chatType: ChatType
+  }): Promise<boolean> {
+    const cacheKey = this.buildShortIdKey(meta)
+    if (this.ids.has(cacheKey)) return true
+    const shortId = createHash('md5').update(cacheKey).digest().readInt32BE()
+    const items = await this.ctx.database.get('message', { shortId })
+    if (items.length > 0) {
+      this.ids.set(cacheKey, shortId)
+      return true
+    }
+    return false
   }
 
   createMsgShortId(meta: {
@@ -293,6 +392,75 @@ class Store extends Service {
   } | undefined> {
     const items = await this.ctx.database.get('temp_chat_info', { peerUid })
     return items[0]
+  }
+
+  async getSyncCursor(): Promise<StoredSyncCursor | null> {
+    const items = await this.ctx.database.get('sync_cursor', { key: 'global' })
+    const row = items[0]
+    if (!row) return null
+    return {
+      groupLastMsgTime: row.groupLastMsgTime,
+      c2cLastMsgTime: row.c2cLastMsgTime,
+      lastOnlineAt: row.lastOnlineAt,
+      c2cCookieHex: row.c2cCookieHex,
+      lastC2cCookieHex: row.lastC2cCookieHex,
+    }
+  }
+
+  async saveSyncCursor(patch: Partial<StoredSyncCursor>): Promise<StoredSyncCursor> {
+    const existing = await this.getSyncCursor()
+    const next: StoredSyncCursor = {
+      groupLastMsgTime: Math.max(existing?.groupLastMsgTime ?? 0, Math.floor(patch.groupLastMsgTime ?? 0)),
+      c2cLastMsgTime: Math.max(existing?.c2cLastMsgTime ?? 0, Math.floor(patch.c2cLastMsgTime ?? 0)),
+      lastOnlineAt: Math.max(existing?.lastOnlineAt ?? 0, Math.floor(patch.lastOnlineAt ?? 0)),
+      c2cCookieHex: patch.c2cCookieHex || existing?.c2cCookieHex || '',
+      lastC2cCookieHex: patch.lastC2cCookieHex || existing?.lastC2cCookieHex || '',
+    }
+    await this.ctx.database.upsert('sync_cursor', [{ key: 'global', ...next }], ['key'])
+    return next
+  }
+
+  async getAllPeerSyncStates(): Promise<Map<string, PeerSyncState>> {
+    const rows = await this.ctx.database.get('peer_sync_state', {})
+    const map = new Map<string, PeerSyncState>()
+    for (const row of rows) {
+      const state: PeerSyncState = {
+        chatType: row.chatType as ChatType,
+        peerUid: row.peerUid,
+        lastSeq: row.lastSeq,
+        lastMsgTime: row.lastMsgTime,
+      }
+      const key = `${state.chatType}:${state.peerUid}`
+      map.set(key, state)
+      this.peerSyncCache.set(key, state)
+    }
+    return map
+  }
+
+  async updatePeerSyncState(chatType: ChatType, peerUid: string, seq: number, msgTime: number): Promise<void> {
+    if (!peerUid) return
+    const key = `${chatType}:${peerUid}`
+    let cached = this.peerSyncCache.get(key)
+    if (!cached) {
+      const rows = await this.ctx.database.get('peer_sync_state', { chatType, peerUid })
+      if (rows[0]) {
+        cached = {
+          chatType: rows[0].chatType as ChatType,
+          peerUid: rows[0].peerUid,
+          lastSeq: rows[0].lastSeq,
+          lastMsgTime: rows[0].lastMsgTime,
+        }
+        this.peerSyncCache.set(key, cached)
+      }
+    }
+    const nextSeq = Math.max(cached?.lastSeq ?? 0, Math.floor(seq || 0))
+    const nextTime = Math.max(cached?.lastMsgTime ?? 0, Math.floor(msgTime || 0))
+    if (cached && nextSeq === cached.lastSeq && nextTime === cached.lastMsgTime) {
+      return
+    }
+    const next: PeerSyncState = { chatType, peerUid, lastSeq: nextSeq, lastMsgTime: nextTime }
+    this.peerSyncCache.set(key, next)
+    await this.ctx.database.upsert('peer_sync_state', [next], ['chatType', 'peerUid'])
   }
 }
 

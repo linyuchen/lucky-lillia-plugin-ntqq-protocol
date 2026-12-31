@@ -3,10 +3,14 @@ import { Context, Service } from 'cordis'
 import { Msg } from '../proto'
 import { convertToRawMessage } from '../dispatcher'
 import { createReadStream, promises as fsp } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { getMd5BufferFromFile } from '../../support/utils/file'
 import { filterNullable, uint32ToIPV4Addr } from '../../support/utils'
 import { isDebugEnabled } from '../../support/logger'
+import { parseUnsignedMusicCard, type ParsedMusicShare } from '../../support/utils/musicCard'
+import { buildLinkCard, LINK_SHARE_CLIENT, parseUnsignedLinkCard, type ParsedLinkShare } from '../../support/utils/linkCard'
+import { parseUnsignedMiniAppCard, type ParsedMiniAppShare } from '../../support/utils/miniAppCard'
+import { hasCardToken } from '../../support/utils/sign'
 import { HighwayHttpSession } from '../helper/highway'
 import { MessageBuilding } from '../helper/messageBuilding'
 import { parseElements } from '../helper/messageParsing'
@@ -21,6 +25,9 @@ declare module 'cordis' {
 
 export class NTMsgApi extends Service {
   static inject = ['ntUserApi', 'qqProtocol', 'store', 'ntFileApi']
+
+  private readonly signedCardCache = new Map<string, { ark: string; expiresAt: number }>()
+  private signCardQueue: Promise<unknown> = Promise.resolve()
 
   constructor(protected ctx: Context) {
     super(ctx, 'ntMsgApi')
@@ -438,5 +445,387 @@ export class NTMsgApi extends Service {
 
   async getRecommendFace(word: string) {
     return await this.ctx.qqProtocol.pullPics(word)
+  }
+
+  /**
+   * Self-signs an unsigned Ark card using the current logged-in session:
+   * - MiniApp large-image cards (`com.tencent.miniapp_01`): mint synchronously via
+   *   `LightAppSvc.mini_app_share.AdaptShareInfo` (supports any registered QQ MiniApp `appId`,
+   *   no self-chat echoes).
+   * - Music cards (`com.tencent.music.lua`): mint via `OidbSvc.0xb77_9` (`msgStyle = 4`) and fall back
+   *   to `ark-share/GenSignedArk` when `0xb77_9` returns code 319 (desktop PC appid restriction).
+   * - Link/news share cards (`com.tencent.tianxuan.share` / `com.tencent.structmsg` `news`): prefer
+   *   `ark-share/GenSignedArk`, falling back to `OidbSvc.0xb77_9` (`msgStyle = 0`).
+   * - Other unsigned Ark cards: attempt `ark-share/GenSignedArk` directly.
+   */
+  async signCard(json: string, peer?: Peer): Promise<string> {
+    if (hasCardToken(json)) return json
+
+    const miniApp = parseUnsignedMiniAppCard(json)
+    const music = miniApp ? null : parseUnsignedMusicCard(json)
+    const link = (miniApp || music) ? null : parseUnsignedLinkCard(json)
+    const keySource = miniApp
+      ? JSON.stringify(['miniapp', miniApp.appId, miniApp.title, miniApp.desc, miniApp.cover, miniApp.url, miniApp.jumpPath, miniApp.icon])
+      : music
+        ? JSON.stringify(['music', music.appId, music.packageName, music.title, music.summary, music.brief, music.url, music.pictureUrl, music.musicUrl])
+        : link
+          ? JSON.stringify(['link', link.appId, link.packageName, link.title, link.summary, link.brief, link.url, link.pictureUrl, link.tag, peer?.chatType ?? 0, peer?.peerUid ?? ''])
+          : `${json}|${peer?.chatType ?? 0}:${peer?.peerUid ?? ''}`
+    const cacheKey = createHash('sha256').update(keySource).digest('hex')
+    const now = Date.now()
+    const cached = this.signedCardCache.get(cacheKey)
+    if (cached && cached.expiresAt > now) return cached.ark
+
+    const run = this.signCardQueue.catch(() => {}).then(async () => {
+      const rechecked = this.signedCardCache.get(cacheKey)
+      if (rechecked && rechecked.expiresAt > Date.now()) return rechecked.ark
+
+      const signed = await this.performSelfSignCard(json, peer)
+      this.rememberSignedCard(cacheKey, signed)
+      return signed
+    })
+    this.signCardQueue = run.catch(() => {})
+    return run
+  }
+
+  private rememberSignedCard(key: string, ark: string): void {
+    const ttlMs = 30 * 60_000
+    this.signedCardCache.delete(key)
+    this.signedCardCache.set(key, { ark, expiresAt: Date.now() + ttlMs })
+    while (this.signedCardCache.size > 200) {
+      const oldest = this.signedCardCache.keys().next().value
+      if (oldest === undefined) break
+      this.signedCardCache.delete(oldest)
+    }
+  }
+
+  private async performSelfSignCard(json: string, peer?: Peer): Promise<string> {
+    const miniApp = parseUnsignedMiniAppCard(json)
+    if (miniApp) {
+      return await this.selfSignMiniAppCard(miniApp)
+    }
+
+    const music = parseUnsignedMusicCard(json)
+    if (music) {
+      return await this.selfSignMusicCard(json, music, peer)
+    }
+
+    const link = parseUnsignedLinkCard(json)
+    if (link) {
+      return await this.selfSignLinkCard(json, link, peer)
+    }
+
+    const webSigned = await this.tryGenSignedArk(json, peer)
+    if (webSigned) return webSigned
+    throw new Error('卡片自签失败：当前卡片类型不支持内置自签')
+  }
+
+  private async selfSignMiniAppCard(miniApp: ParsedMiniAppShare): Promise<string> {
+    const resp = await this.ctx.qqProtocol.adaptMiniAppShare({
+      appId: miniApp.appId,
+      title: miniApp.title,
+      desc: miniApp.desc,
+      coverUrl: miniApp.cover,
+      jumpPath: miniApp.jumpPath,
+      iconUrl: miniApp.icon,
+      webUrl: miniApp.url,
+    })
+    if (resp.retCode !== 0 || !resp.jsonData) {
+      throw new Error(`小程序卡片自签失败（AdaptShareInfo 错误码 ${resp.retCode}：${resp.errMsg || '未返回有效卡片'}）`)
+    }
+    let raw: Record<string, any>
+    try {
+      raw = JSON.parse(resp.jsonData)
+    } catch {
+      throw new Error('小程序卡片自签失败：服务端返回的 Ark JSON 无法解析')
+    }
+    if (raw?.appName !== 'com.tencent.miniapp_01' || !raw?.config?.token) {
+      throw new Error('小程序卡片自签失败：服务端未返回带有效签名的 com.tencent.miniapp_01 卡片')
+    }
+    return JSON.stringify({
+      ver: raw.ver,
+      prompt: raw.prompt,
+      config: raw.config,
+      app: raw.appName,
+      view: raw.appView,
+      meta: raw.metaData,
+      miniappShareOrigin: 3,
+      miniappOpenRefer: '10002',
+    })
+  }
+
+  private async selfSignMusicCard(json: string, music: ParsedMusicShare, peer?: Peer): Promise<string> {
+    const result = await this.mintVia0xb77(
+      {
+        appId: music.appId,
+        packageName: music.packageName,
+        signature: music.signature,
+        title: music.title,
+        summary: music.summary,
+        brief: music.brief,
+        url: music.url,
+        pictureUrl: music.pictureUrl,
+        musicUrl: music.musicUrl,
+      },
+      ark => this.matchesMusicArk(ark, music),
+    )
+    if (result.ok) return result.ark
+    if (result.errorCode === 319) {
+      const webSigned = await this.tryGenSignedArk(json, peer)
+      if (webSigned) return webSigned
+      throw new Error(
+        '当前登录协议不支持内置 OidbSvc.0xb77_9 自签音乐卡片（错误码 319，仅手表/移动端协议可用），请切换移动端协议或配置外置音乐卡片签名地址（musicCardSignUrl）',
+      )
+    }
+    throw new Error(result.message)
+  }
+
+  private async selfSignLinkCard(json: string, link: ParsedLinkShare, peer?: Peer): Promise<string> {
+    // 1. Prefer GenSignedArk: works on PC (Linux/Windows/macOS) and mobile protocols without self-chat echoes.
+    const directWeb = await this.tryGenSignedArk(json, peer)
+    if (directWeb) return directWeb
+
+    // GenSignedArk specifically authorizes `com.tencent.tianxuan.share`; normalize structmsg/news cards and retry.
+    if (link.app !== 'com.tencent.tianxuan.share') {
+      const normalized = buildLinkCard({
+        title: link.title,
+        url: link.url,
+        desc: link.summary,
+        image: link.pictureUrl,
+        prompt: link.brief,
+        tag: link.tag,
+      })
+      const normalizedWeb = await this.tryGenSignedArk(normalized, peer)
+      if (normalizedWeb) return normalizedWeb
+    }
+
+    // 2. Fallback to OidbSvc.0xb77_9 (msgStyle = 0) on mobile/watch protocols.
+    const via0xb77 = await this.mintVia0xb77(
+      {
+        appId: link.appId,
+        packageName: link.packageName,
+        signature: link.signature,
+        title: link.title,
+        summary: link.summary,
+        brief: link.brief,
+        url: link.url,
+        pictureUrl: link.pictureUrl,
+        musicUrl: '',
+      },
+      ark => this.matchesLinkArk(ark, link),
+    )
+    if (via0xb77.ok) return via0xb77.ark
+
+    // If a matched third-party app identity is rejected (e.g. signature rotated), retry with QQ Browser.
+    if (link.appId !== LINK_SHARE_CLIENT.appId && via0xb77.errorCode !== 319) {
+      const retryDefault = await this.mintVia0xb77(
+        {
+          appId: LINK_SHARE_CLIENT.appId,
+          packageName: LINK_SHARE_CLIENT.packageName,
+          signature: LINK_SHARE_CLIENT.signature,
+          title: link.title,
+          summary: link.summary,
+          brief: link.brief,
+          url: link.url,
+          pictureUrl: link.pictureUrl,
+          musicUrl: '',
+        },
+        ark => this.matchesLinkArk(ark, link),
+      )
+      if (retryDefault.ok) return retryDefault.ark
+    }
+
+    throw new Error(`链接卡片自签失败：GenSignedArk 未返回有效签名，且 ${via0xb77.message}`)
+  }
+
+  private async mintVia0xb77(
+    share: {
+      appId: number
+      packageName: string
+      signature: string
+      title: string
+      summary: string
+      brief: string
+      url: string
+      pictureUrl: string
+      musicUrl: string
+    },
+    matches: (arkJson: string) => boolean,
+  ): Promise<{ ok: true; ark: string } | { ok: false; errorCode?: number; message: string }> {
+    const selfUin = +this.ctx.qqProtocol.selfInfo.uin
+    const selfUid = this.ctx.qqProtocol.selfInfo.uid
+    if (!selfUin || !selfUid) {
+      return { ok: false, message: '卡片自签失败：当前账号尚未登录' }
+    }
+
+    const startedSec = Math.floor(Date.now() / 1000) - 2
+    let resolvePush!: (ark: string) => void
+    const pushPromise = new Promise<string>((resolve) => { resolvePush = resolve })
+    let resolved = false
+
+    const extractMatchingArk = (msg: RawMessage): string | null => {
+      if (msg.chatType !== ChatType.C2C || +msg.peerUin !== selfUin) return null
+      for (const el of msg.elements) {
+        const raw = el.arkElement?.bytesData
+        if (!raw || !hasCardToken(raw)) continue
+        if (matches(raw)) return raw
+      }
+      return null
+    }
+
+    // Register before sending 0xb77_9 so an early push echo is never missed.
+    const dispose = this.ctx.on('nt/message-sent', (data) => {
+      if (resolved) return
+      const matched = extractMatchingArk(data.message)
+      if (matched) {
+        resolved = true
+        dispose()
+        resolvePush(matched)
+      }
+    })
+
+    try {
+      const resp = await this.ctx.qqProtocol.shareMusic0xb77({
+        appId: share.appId,
+        packageName: share.packageName,
+        signature: share.signature,
+        sendType: 0,
+        recvUin: selfUin,
+        title: share.title,
+        summary: share.summary,
+        brief: share.brief,
+        url: share.url,
+        pictureUrl: share.pictureUrl,
+        musicUrl: share.musicUrl,
+      })
+
+      if (resp.errorCode !== 0) {
+        dispose()
+        return {
+          ok: false,
+          errorCode: resp.errorCode,
+          message: `0xb77_9 返回错误码 ${resp.errorCode}：${resp.errorMsg || '未知错误'}`,
+        }
+      }
+
+      const fromPush = await Promise.race([
+        pushPromise,
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 4_000)),
+      ])
+      if (fromPush) return { ok: true, ark: fromPush }
+
+      // Fallback: pull latest self-C2C history when the server skips pushing self-sent C2C echoes.
+      const history = await this.getC2CMsgsByTimeAndCount(
+        { chatType: ChatType.C2C, peerUid: selfUid },
+        Math.floor(Date.now() / 1000) + 10,
+        5,
+        true,
+      ).catch(() => ({ msgList: [] as RawMessage[] }))
+
+      for (const msg of [...history.msgList].reverse()) {
+        if (+msg.msgTime < startedSec) continue
+        const matched = extractMatchingArk(msg)
+        if (matched) return { ok: true, ark: matched }
+      }
+
+      return { ok: false, message: '0xb77_9 已成功提交，但未收到服务端回推的已签名卡片' }
+    } finally {
+      dispose()
+    }
+  }
+
+  private matchesMusicArk(arkJson: string, expected: ParsedMusicShare): boolean {
+    try {
+      const parsed = JSON.parse(arkJson)
+      const music = parsed?.meta?.music
+      if (!music || typeof music !== 'object') return false
+      if (music.title && expected.title && music.title === expected.title) return true
+      if (music.jumpUrl && expected.url && music.jumpUrl === expected.url) return true
+      return parsed?.app === 'com.tencent.music.lua'
+    } catch {
+      return false
+    }
+  }
+
+  private matchesLinkArk(arkJson: string, expected: ParsedLinkShare): boolean {
+    try {
+      const parsed = JSON.parse(arkJson)
+      const news = parsed?.meta?.news
+      if (!news || typeof news !== 'object') return false
+      if (news.title && expected.title && news.title === expected.title) return true
+      if (news.jumpUrl && expected.url && news.jumpUrl === expected.url) return true
+      return parsed?.view === 'news'
+    } catch {
+      return false
+    }
+  }
+
+  private async tryGenSignedArk(json: string, peer?: Peer): Promise<string | null> {
+    const selfUin = this.ctx.qqProtocol.selfInfo.uin
+    if (!selfUin) return null
+
+    const endpoints = [
+      {
+        domain: 'vip.qq.com',
+        url: 'https://zb.vip.qq.com/tx/trpc/ark-share/GenSignedArk',
+        origin: 'https://zb.vip.qq.com',
+      },
+      {
+        domain: 'qzone.qq.com',
+        url: 'https://act.qzone.qq.com/v2/vip/tx/trpc/ark-share/GenSignedArk',
+        origin: 'https://act.qzone.qq.com',
+      },
+    ] as const
+
+    let pSkeyMap: Map<string, string>
+    try {
+      pSkeyMap = await this.ctx.ntUserApi.getPSkey(endpoints.map(ep => ep.domain))
+    } catch {
+      return null
+    }
+
+    const isGroup = peer?.chatType === ChatType.Group
+    const toUin = isGroup ? String(peer.peerUid) : String(selfUin)
+    const body = JSON.stringify({
+      ark: json,
+      config: { forward: 1, type: 'normal' },
+      uinType: isGroup ? 1 : 0,
+      toUin,
+    })
+
+    for (const ep of endpoints) {
+      const pSkey = pSkeyMap.get(ep.domain)
+      if (!pSkey) continue
+      try {
+        let bkn = 5381
+        for (let i = 0; i < pSkey.length; i++) {
+          bkn += (bkn << 5) + pSkey.charCodeAt(i)
+        }
+        const gtk = bkn & 0x7fffffff
+        const resp = await fetch(`${ep.url}?g_tk=${gtk}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Cookie': `uin=o${selfUin}; p_uin=o${selfUin}; p_skey=${pSkey}`,
+            'Origin': ep.origin,
+            'Referer': `${ep.origin}/`,
+          },
+          body,
+          signal: AbortSignal.timeout(10_000),
+        })
+        if (!resp.ok) continue
+        const data = await resp.json() as Record<string, any>
+        const candidate =
+          typeof data?.signed_ark === 'string' ? data.signed_ark
+            : typeof data?.data?.signed_ark === 'string' ? data.data.signed_ark
+              : typeof data?.ark === 'string' ? data.ark
+                : typeof data?.data?.ark === 'string' ? data.data.ark
+                  : null
+        if (candidate && hasCardToken(candidate)) return candidate
+      } catch {
+        // Try next GenSignedArk endpoint
+      }
+    }
+    return null
   }
 }

@@ -67,6 +67,39 @@ export class NTGroupApi extends Service {
         this.getGroupMembers(data.groupCode, true)
       }
     })
+    ctx.on('nt/group-owner-changed', (data) => {
+      const selfUid = this.ctx.qqProtocol.selfInfo.uid
+      const applyGroupOwner = (group: Group) => {
+        group.ownerUid = data.newOwnerUid
+        if (selfUid === data.newOwnerUid) {
+          group.memberRole = GroupMemberRole.Owner
+        } else if (selfUid === data.oldOwnerUid) {
+          group.memberRole = GroupMemberRole.Normal
+        }
+      }
+      const cachedInList = this.groupsCache.find(g => g.groupCode === data.groupCode)
+      if (cachedInList) {
+        applyGroupOwner(cachedInList)
+      }
+      const cachedSingle = this.groupCache.get(data.groupCode)
+      if (cachedSingle) {
+        applyGroupOwner(cachedSingle)
+      }
+      const members = this.membersCache.get(data.groupCode)
+      if (members) {
+        for (const member of members) {
+          if (member.uid === data.oldOwnerUid) {
+            member.role = GroupMemberRole.Normal
+          } else if (member.uid === data.newOwnerUid) {
+            member.role = GroupMemberRole.Owner
+          }
+        }
+        this.getGroupMembers(data.groupCode, true).catch(noop)
+      }
+      if (this.groupsCache.length > 0) {
+        this.getGroups(true).catch(noop)
+      }
+    })
   }
 
   async getGroups(forceUpdate: boolean) {
@@ -243,7 +276,8 @@ export class NTGroupApi extends Service {
     seq: number,
     type: number,
     accept: boolean,
-    reason = ''
+    reason = '',
+    block = false
   ) {
     return await this.ctx.qqProtocol.handleGroupRequest(
       BigInt(seq),
@@ -252,6 +286,7 @@ export class NTGroupApi extends Service {
       accept ? 1 : 2,
       reason,
       doubt,
+      !accept && block,
     )
   }
 

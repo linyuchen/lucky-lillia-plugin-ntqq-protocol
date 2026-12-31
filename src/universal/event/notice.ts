@@ -64,6 +64,42 @@ export async function parseGroupAdminChanged(
   })
 }
 
+export async function parseGroupOwnerChanged(
+  bot: NormalizeHost,
+  data: NT.GroupOwnerChangedEvent
+) {
+  const { guild, channel } = groupContext(data.groupCode)
+  const newOwnerId = data.newOwnerUin.toString()
+  const oldOwnerId = data.oldOwnerUin ? data.oldOwnerUin.toString() : undefined
+  return bot.event('guild-member-updated', {
+    guild,
+    channel,
+    user: { id: newOwnerId },
+    member: {
+      user: { id: newOwnerId },
+      roles: [{ id: String(NT.GroupMemberRole.Owner), name: 'owner' }],
+    },
+    ...(oldOwnerId ? { operator: { id: oldOwnerId } } : {}),
+    _type: 'ntqq/group-owner-changed',
+    _data: { ...data },
+  })
+}
+
+export async function parseGroupCall(
+  bot: NormalizeHost,
+  data: NT.GroupCallEvent
+) {
+  const { guild, channel } = groupContext(data.groupCode)
+  const operatorId = data.operatorUin ? data.operatorUin.toString() : undefined
+  return bot.event('internal', {
+    guild,
+    channel,
+    ...(operatorId ? { user: { id: operatorId }, operator: { id: operatorId } } : {}),
+    _type: 'ntqq/group-call',
+    _data: { ...data },
+  })
+}
+
 export async function parseGroupMute(
   bot: NormalizeHost,
   data: NT.GroupMuteEvent

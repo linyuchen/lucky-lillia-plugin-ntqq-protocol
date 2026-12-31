@@ -71,6 +71,8 @@ export const Cmd = {
     AddFavEmojiPrep: 'ImgStore.BDHExpressionRoam',
     TransGroupPtt: 'pttTrans.TransGroupPttReq',
     TransC2CPtt: 'pttTrans.TransC2CPttReq',
+    ShareMusic: 'OidbSvc.0xb77_9',
+    MiniAppAdaptShare: 'LightAppSvc.mini_app_share.AdaptShareInfo',
   },
 
   Group: {

@@ -609,11 +609,44 @@ export namespace Msg {
     groupCode: ProtoField(1, 'uint64'),
     groupSeq: ProtoField(2, 'uint64'),
     readMsgSeq: ProtoField(3, 'uint64', 'optional'),
+    mask: ProtoField(4, 'uint64', 'optional'),
+    longestMsgTime: ProtoField(5, 'uint64', 'optional'),
+    hasMessage: ProtoField(6, 'bool', 'optional'),
     latestMsgTime: ProtoField(8, 'uint64', 'optional'),
+    peerName: ProtoField(9, 'string', 'optional'),
+    longestMsgSeq: ProtoField(10, 'uint64', 'optional'),
+  })
+
+  export const InfoSyncPushGroupNotification = ProtoMessage.of({
+    groupCode: ProtoField(3, 'uint64'),
+    startSeq: ProtoField(4, 'uint32'),
+    endSeq: ProtoField(5, 'uint32'),
+    messages: ProtoField(6, 'bytes', 'repeated'),
+    lastSpeakTimestamp: ProtoField(8, 'uint64', 'optional'),
+  })
+
+  export const InfoSyncPushC2cSession = ProtoMessage.of({
+    peerUin: ProtoField(1, 'uint64'),
+    peerUid: ProtoField(2, 'string'),
+    lastSpeakTimestamp: ProtoField(5, 'uint64', 'optional'),
+    messages: ProtoField(8, 'bytes', 'repeated'),
   })
 
   export const InfoSyncPush = ProtoMessage.of({
+    result: ProtoField(1, 'uint32', 'optional'),
+    errMsg: ProtoField(2, 'string', 'optional'),
+    pushFlag: ProtoField(3, 'uint32', 'optional'),
+    pushSeq: ProtoField(4, 'uint32', 'optional'),
+    retryFlag: ProtoField(5, 'uint32', 'optional'),
     groupNodes: ProtoField(6, InfoSyncPushGroupNode, 'repeated'),
+    notifications: ProtoField(7, {
+      infos: ProtoField(3, InfoSyncPushGroupNotification, 'repeated'),
+    }, 'optional'),
+    sysNotifications: ProtoField(8, {
+      c2cCookie: ProtoField(3, 'bytes', 'optional'),
+      infos: ProtoField(4, InfoSyncPushC2cSession, 'repeated'),
+      lastC2cCookie: ProtoField(5, 'bytes', 'optional'),
+    }, 'optional'),
   })
 
   export const MarkdownExtra = ProtoMessage.of({

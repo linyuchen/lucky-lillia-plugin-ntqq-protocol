@@ -5,7 +5,14 @@ export namespace Notify {
     groupCode: ProtoField(1, 'uint32'),
     memberUid: ProtoField(3, 'string'),
     type: ProtoField(4, 'uint32'),
-    adminUid: ProtoField(5, 'string')
+    // Increase carries a plain UTF-8 UID; Decrease carries a nested protobuf wrapping operator UID.
+    adminUid: ProtoField(5, 'bytes')
+  })
+
+  export const GroupMemberDecreaseOperator = ProtoMessage.of({
+    body: ProtoField(1, {
+      uid: ProtoField(1, 'string', 'optional'),
+    }, 'optional'),
   })
 
   const GroupAdminExtra = ProtoMessage.of({
@@ -13,13 +20,20 @@ export namespace Notify {
     isPromote: ProtoField(2, 'bool')
   })
 
+  const GroupOwnerChange = ProtoMessage.of({
+    oldOwnerUid: ProtoField(1, 'string'),
+    newOwnerUid: ProtoField(2, 'string')
+  })
+
   export const GroupAdminChange = ProtoMessage.of({
     groupCode: ProtoField(1, 'uint32'),
     flag: ProtoField(2, 'uint32'),
-    isPromote: ProtoField(3, 'bool'),
+    // 0 = unset admin, 1 = set admin, 255 = group owner transfer
+    opType: ProtoField(3, 'uint32'),
     body: ProtoField(4, {
       extraDisable: ProtoField(1, GroupAdminExtra, 'optional'),
-      extraEnable: ProtoField(2, GroupAdminExtra, 'optional')
+      extraEnable: ProtoField(2, GroupAdminExtra, 'optional'),
+      changeOwner: ProtoField(3, GroupOwnerChange, 'optional')
     })
   })
 
@@ -205,5 +219,54 @@ export namespace Notify {
   export const GroupMemberSpecialTitleChange = ProtoMessage.of({
     tipText: ProtoField(2, 'string'),
     memberUin: ProtoField(5, 'uint32')
+  })
+
+  // 0x210 subType=38 (0x26): group app unread / audio-video online member count broadcast
+  export const GroupAppUnread = ProtoMessage.of({
+    updates: ProtoField(2, {
+      appIdWrap: ProtoField(1, {
+        appId: ProtoField(1, 'uint64'),
+      }),
+      groupCode: ProtoField(2, 'uint64'),
+      appTipNotify: ProtoField(4, {
+        action: ProtoField(2, 'uint32', 'optional'),
+        extBuffer: ProtoField(3, 'bytes', 'optional'),
+        appNotifyContent: ProtoField(6, {
+          members: ProtoField(2, {
+            uin: ProtoField(1, 'uint64'),
+          }, 'repeated'),
+          onlineCount: ProtoField(3, 'uint32', 'optional'),
+          businessType: ProtoField(4, 'uint32', 'optional'),
+          gameId: ProtoField(7, 'uint32', 'optional'),
+        }, 'optional'),
+      }, 'optional'),
+    }, 'repeated'),
+  })
+
+  // 0x210 subType=38 appId=23 (group video): appTipNotify.extBuffer
+  export const GroupVideoRoomExt = ProtoMessage.of({
+    roomId: ProtoField(1, 'uint64', 'optional'),
+  })
+
+  // 0x210 subType=329 (0x149): group audio/video call invite
+  export const GroupCallInvite = ProtoMessage.of({
+    fromUin: ProtoField(2, 'uint64'),
+    roomId: ProtoField(4, 'uint32', 'optional'),
+    relationType: ProtoField(7, 'uint32', 'optional'),
+    relationId: ProtoField(12, 'uint64', 'optional'),
+    videoMsgType: ProtoField(13, 'uint32', 'optional'),
+  })
+
+  // 0x210 subType=278 (0x116): group video invite member join/quit update
+  export const GroupCallMemberUpdate = ProtoMessage.of({
+    join: ProtoField(1, {
+      uid: ProtoField(1, 'string'),
+    }, 'repeated'),
+    quit: ProtoField(2, {
+      uid: ProtoField(1, 'string'),
+    }, 'repeated'),
+    groupId: ProtoField(3, 'uint64'),
+    roomId: ProtoField(4, 'uint64', 'optional'),
+    eventType: ProtoField(6, 'uint32', 'optional'),
   })
 }

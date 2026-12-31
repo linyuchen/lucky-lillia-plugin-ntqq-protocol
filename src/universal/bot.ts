@@ -18,8 +18,8 @@ export class NTQQBot implements Bot, NormalizeHost {
   readonly platform = 'ntqq'
   readonly selfId: string
   readonly sid: string
-  // An account cannot send markdown or buttons; link cards it could, signed, but nothing builds them yet
-  readonly features: readonly Feature[] = ['message.face', 'message.forward', 'message.proactive', 'guild.plain']
+  // Link cards self-sign via GenSignedArk / OidbSvc.0xb77_9 and fall back to text+image if signing fails.
+  readonly features: readonly Feature[] = ['message.card', 'message.face', 'message.forward', 'message.proactive', 'guild.plain']
   status: Status
   /** Native capability groups, plus deprecated OneBot-compatible root methods. */
   readonly internal: Internal

@@ -17,6 +17,7 @@ import {
   listAvailableSessions,
   persistedToSessionInfo,
   getSessionFilePathForUin,
+  loadSyncCursor,
 } from './direct-lib'
 import type { QrCodeResult, QrPollResult, SessionInfo } from './direct-lib'
 import { getCdn, getAuthTokenPageUrl } from '../support/utils/environment'
@@ -666,7 +667,7 @@ export class DirectQQProtocol extends QQProtocolBase {
     }
 
     try {
-      await registerOnline(client)
+      await registerOnline(client, loadSyncCursor(finalUin))
     } catch (e) {
       if (this.passwordLoginToken !== myToken || client.getSession() !== session) {
         return this.getPasswordLoginState()
@@ -931,13 +932,14 @@ export class DirectQQProtocol extends QQProtocolBase {
       }
       this.directClient.setSession(session)
 
+      const savedCursor = loadSyncCursor(session.uin)
       let onlineOk = false
       try {
         if (isMobile) {
           await this.directClient.awaitSignTokenAcquire()
           if (this.initToken !== myToken || this.directClient.getSession() !== session) return
         }
-        await registerOnline(this.directClient)
+        await registerOnline(this.directClient, savedCursor)
         if (this.initToken !== myToken || this.directClient.getSession() !== session) return
         onlineOk = true
       } catch (e) {
@@ -956,7 +958,7 @@ export class DirectQQProtocol extends QQProtocolBase {
             try {
               await this.directClient.awaitSignTokenAcquire()
               if (this.initToken !== myToken || this.directClient.getSession() !== session) return
-              await registerOnline(this.directClient)
+              await registerOnline(this.directClient, savedCursor)
               if (this.initToken !== myToken || this.directClient.getSession() !== session) return
               saveSession(session, Buffer.alloc(0), this.directClient.getGuid(), Buffer.from(mobileRefreshed.a1Hex, 'hex'), mobileRefreshed.nick || persisted.nick)
               this.restoreError = null
@@ -1068,7 +1070,7 @@ export class DirectQQProtocol extends QQProtocolBase {
     on('push', (packet: { cmd: string; payload: Buffer }) => {
       // Unauthenticated traffic must not postpone the disconnect notification.
       if (client.isLoggedIn) this.lastConnectedTime = Date.now()
-      this.ctx.parallel('qq/raw', { cmd: packet.cmd, payload: packet.payload })
+      void this.emitRawPacket(packet.cmd, packet.payload)
     })
   }
 
@@ -1155,7 +1157,7 @@ export class DirectQQProtocol extends QQProtocolBase {
 
     // 上线失败要清掉半成品 session: 不然 isLoggedIn 为 true, 扫码 loop 不再出码, 成了收不到 MsgPush 的"假在线"
     try {
-      await registerOnline(client)
+      await registerOnline(client, loadSyncCursor(String(uin)))
     } catch (e) {
       if (this.qrPollToken !== myToken || client.getSession() !== session) return
       const msg = (e as Error).message

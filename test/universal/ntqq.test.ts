@@ -244,7 +244,7 @@ describe('what the account sends of the cross-platform elements', () => {
   }
 
   it('says what it sends natively', () => {
-    expect(ctx.bots.get('ntqq:123456')!.features).toEqual(['message.face', 'message.forward', 'message.proactive', 'guild.plain'])
+    expect(ctx.bots.get('ntqq:123456')!.features).toEqual(['message.card', 'message.face', 'message.forward', 'message.proactive', 'guild.plain'])
   })
 
   it('covers every case', () => {
@@ -266,6 +266,31 @@ describe('what the account sends of the cross-platform elements', () => {
       { types: [NT.ElementType.Reply, Text, Text, Text], text: '你好呀\n第二行' },
       { types: [NT.ElementType.Reply, Text, Text, Text], text: '一\n二' },
     ])
+  })
+
+  it('sends a signed ark element for <card> when ntMsgApi.signCard succeeds', async () => {
+    const signedArk = JSON.stringify({
+      app: 'com.tencent.tianxuan.share',
+      view: 'news',
+      prompt: '[分享]示例',
+      config: { type: 'normal', forward: 1, token: '0123456789abcdef0123456789abcdef' },
+      meta: { news: { title: '示例', desc: '简介', jumpUrl: 'https://example.com/a' } },
+    })
+    const signCard = vi.fn(async () => signedArk)
+    ;(ctx.ntMsgApi as any).signCard = signCard
+    try {
+      await ctx.bots.get('ntqq:123456')!.sendMessage('987654', h('card', {
+        title: '示例',
+        url: 'https://example.com/a',
+        desc: '简介',
+      }))
+      expect(signCard).toHaveBeenCalledTimes(1)
+      expect(sent().map(message => message.types)).toEqual([[NT.ElementType.Ark]])
+      const [[, , [ark]]] = sendMessage.mock.calls
+      expect(ark.arkElement.bytesData).toBe(signedArk)
+    } finally {
+      delete (ctx.ntMsgApi as any).signCard
+    }
   })
 
   it('sends a file and a card as messages of their own', async () => {

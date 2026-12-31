@@ -99,6 +99,12 @@ export abstract class QQProtocolBase extends Service {
   // Set when the protocol plugin is switched off: every loop and timer checks it before going on
   protected disposed: boolean = false
 
+  // Buffer InfoSyncPush frames arriving between SsoInfoSync and Core/dispatcher mount
+  private earlyInfoSyncPushes: Buffer[] = []
+  private infoSyncConsumerReady = false
+  private static readonly INFO_SYNC_PUSH_CMD = 'trpc.msg.register_proxy.RegisterProxy.InfoSyncPush'
+  private static readonly MAX_EARLY_INFO_SYNC_PUSHES = 200
+
   protected qrResult: { qrcodeUrl: string; pngBase64: string; expireTimeSec: number; sig: string } | null = null
   protected qrFetchedAt: number = 0
   protected lastPrintedQrSig: string = ''
@@ -174,9 +180,30 @@ export abstract class QQProtocolBase extends Service {
   /** 仅 Direct 实现 */
   public async logout(): Promise<void> {}
 
+  protected emitRawPacket(cmd: string, payload: Buffer): Promise<void> {
+    if (cmd === QQProtocolBase.INFO_SYNC_PUSH_CMD && !this.infoSyncConsumerReady) {
+      this.earlyInfoSyncPushes.push(Buffer.from(payload))
+      if (this.earlyInfoSyncPushes.length > QQProtocolBase.MAX_EARLY_INFO_SYNC_PUSHES) {
+        this.earlyInfoSyncPushes.shift()
+      }
+    }
+    return this.ctx.parallel('qq/raw', { cmd, payload })
+  }
+
+  public claimEarlyInfoSyncPushes(): Buffer[] {
+    this.infoSyncConsumerReady = true
+    return this.earlyInfoSyncPushes.splice(0)
+  }
+
+  public releaseInfoSyncConsumer(): void {
+    this.infoSyncConsumerReady = false
+  }
+
   protected async clearLogin(): Promise<void> {
     this.onlineEmitted = false
     this.onlineSession = undefined
+    this.earlyInfoSyncPushes = []
+    this.infoSyncConsumerReady = false
     Object.assign(this.selfInfo, { online: false, uin: '', uid: '', nick: '' })
     await this.ctx.parallel('qq/logout')
   }
@@ -210,6 +237,8 @@ export abstract class QQProtocolBase extends Service {
     this.disconnectCallbacks.clear()
     this.onlineEmitted = false
     this.onlineSession = undefined
+    this.earlyInfoSyncPushes = []
+    this.infoSyncConsumerReady = false
     this.selfInfo.online = false
     this.selfInfo.uin = ''
     this.selfInfo.uid = ''

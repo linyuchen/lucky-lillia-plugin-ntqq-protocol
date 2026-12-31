@@ -7,6 +7,8 @@ import { SendElement } from '../api'
 import { decodeMessage, decodeMessageId, getPeer } from './utils'
 import { ObjectToSnake } from 'ts-case-convert'
 import { uri2local } from '../support/utils/file'
+import { buildLinkCard } from '../support/utils/linkCard'
+import { CARD_SIGN_URL, signCard } from '../support/utils/sign'
 
 interface Author {
   id?: string
@@ -312,6 +314,41 @@ export class MessageEncoder {
         attrs.key,
         attrs.summary
       ))
+    } else if (type === 'card' && attrs.title && attrs.url) {
+      await this.flush()
+      const unsigned = buildLinkCard({
+        title: String(attrs.title),
+        url: String(attrs.url),
+        desc: typeof attrs.desc === 'string' ? attrs.desc : undefined,
+        image: typeof attrs.image === 'string' ? attrs.image : undefined,
+        prompt: typeof attrs.prompt === 'string' ? attrs.prompt : undefined,
+      })
+      try {
+        this.peer ??= await getPeer(this.ctx, this.channelId)
+        let signed: string
+        try {
+          signed = await this.ctx.ntMsgApi.signCard(unsigned, this.peer)
+        } catch (e) {
+          if (!CARD_SIGN_URL) throw e
+          this.ctx.logger.warn(`链接卡片内置自签失败，回退至外置签名服务：${(e as Error).message}`)
+          signed = await signCard(CARD_SIGN_URL, unsigned)
+        }
+        this.elements.push(SendElement.ark(signed))
+        await this.flush()
+      } catch (e) {
+        this.ctx.logger.warn(`链接卡片自签失败，回退为图文消息：${(e as Error).message}`)
+        const fallbackNodes: h[] = [
+          h('p', {}, [h('a', { href: String(attrs.url) }, String(attrs.title))]),
+        ]
+        if (typeof attrs.desc === 'string' && attrs.desc.trim()) {
+          fallbackNodes.push(h('p', {}, [h.text(attrs.desc.trim())]))
+        }
+        if (attrs.image) {
+          fallbackNodes.push(h.image(String(attrs.image)))
+        }
+        await this.render(fallbackNodes)
+        await this.flush()
+      }
     } else if (type === 'ntqq:ark' && attrs.data) {
       // A card is a message of its own; Core.sendMessage signs one without a token when a signer is set
       await this.flush()

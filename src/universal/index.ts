@@ -8,12 +8,14 @@ import { parseGuildMemberAdded, parseGuildMemberRemoved, parseGuildMemberRequest
 import { parseFriendAdded, parseFriendNudge, parseFriendRemoved, parseFriendRequest } from './event/friend'
 import {
   parseGroupAdminChanged,
+  parseGroupCall,
   parseGroupDisband,
   parseGroupEssenceChanged,
   parseGroupMemberCardChanged,
   parseGroupMemberTitleChanged,
   parseGroupMute,
   parseGroupNudge,
+  parseGroupOwnerChanged,
   parseGroupWholeMute,
   parsePinChanged,
   parseProfileLike,
@@ -64,6 +66,8 @@ export function apply(ctx: Context) {
   ctx.on('nt/group-nudge', data => forward(parseGroupNudge(bot, data)))
   ctx.on('nt/group-disband', data => forward(parseGroupDisband(bot, data)))
   ctx.on('nt/group-admin-changed', data => forward(parseGroupAdminChanged(bot, data)))
+  ctx.on('nt/group-owner-changed', data => forward(parseGroupOwnerChanged(bot, data)))
+  ctx.on('nt/group-call', data => forward(parseGroupCall(bot, data)))
   ctx.on('nt/group-mute', data => forward(parseGroupMute(bot, data)))
   ctx.on('nt/group-whole-mute', data => forward(parseGroupWholeMute(bot, data)))
   ctx.on('nt/group-essence-message-changed', data => forward(parseGroupEssenceChanged(bot, data)))

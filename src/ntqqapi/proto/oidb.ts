@@ -797,6 +797,7 @@ export namespace Oidb {
       eventType: ProtoField(2, 'uint32'),
       groupCode: ProtoField(3, 'uint32'),
       message: ProtoField(4, 'string'),
+      setBlacklist: ProtoField(5, 'bool', 'optional'),
     }),
   })
 
@@ -1680,5 +1681,89 @@ export namespace Oidb {
       busId: ProtoField(5, 'uint32'),
       fileName: ProtoField(40, 'string'),
     })
+  })
+
+  /** OidbSvc.0xb77_9 - Music / link share Ark minting */
+  export const ShareMusic0xb77Req = ProtoMessage.of({
+    appId: ProtoField(1, 'uint64'),
+    appType: ProtoField(2, 'uint32'),
+    msgStyle: ProtoField(3, 'uint32'),
+    senderUin: ProtoField(4, 'uint64', 'optional'),
+    clientInfo: ProtoField(5, {
+      platform: ProtoField(1, 'uint32'),
+      sdkVersion: ProtoField(2, 'string'),
+      androidPackageName: ProtoField(3, 'string', 'optional'),
+      androidSignature: ProtoField(4, 'string', 'optional'),
+      iosBundleId: ProtoField(5, 'string', 'optional'),
+      pcSign: ProtoField(6, 'string', 'optional'),
+    }),
+    textMsg: ProtoField(6, 'string', 'optional'),
+    extInfo: ProtoField(7, {
+      customFeatureId: ProtoField(11, 'uint32', 'repeated'),
+      apnsWording: ProtoField(12, 'string', 'optional'),
+      groupSaveDbFlag: ProtoField(13, 'uint32', 'optional'),
+      receiverAppId: ProtoField(14, 'uint32', 'optional'),
+      msgSeq: ProtoField(15, 'uint64'),
+    }),
+    sendType: ProtoField(10, 'uint32'),
+    recvUin: ProtoField(11, 'uint64'),
+    richMsgBody: ProtoField(12, {
+      title: ProtoField(10, 'string'),
+      summary: ProtoField(11, 'string', 'optional'),
+      brief: ProtoField(12, 'string', 'optional'),
+      url: ProtoField(13, 'string'),
+      pictureUrl: ProtoField(14, 'string', 'optional'),
+      action: ProtoField(15, 'string', 'optional'),
+      musicUrl: ProtoField(16, 'string', 'optional'),
+    }),
+    recvGuildId: ProtoField(19, 'uint64', 'optional'),
+  })
+
+  export const ShareMusic0xb77Resp = ProtoMessage.of({
+    jumpResult: ProtoField(1, 'uint32', 'optional'),
+    jumpUrl: ProtoField(2, 'string', 'optional'),
+    developMsg: ProtoField(3, 'string', 'optional'),
+    wording: ProtoField(4, 'string', 'optional'),
+    level: ProtoField(5, 'uint32', 'optional'),
+  })
+
+  /** LightAppSvc.mini_app_share.AdaptShareInfo - QQ MiniApp large-image Ark minting */
+  export const MiniAppAdaptShareReq = ProtoMessage.of({
+    qua: ProtoField(2, 'string'),
+    body: ProtoField(4, {
+      ext: ProtoField(1, {
+        field2: ProtoField(2, 'bytes'),
+      }),
+      appId: ProtoField(2, 'string'),
+      title: ProtoField(3, 'string'),
+      desc: ProtoField(4, 'string'),
+      timestampMs: ProtoField(5, 'uint64'),
+      field6: ProtoField(6, 'uint32'),
+      field7: ProtoField(7, 'uint32'),
+      field8: ProtoField(8, 'uint32'),
+      coverUrl: ProtoField(9, 'string'),
+      field10: ProtoField(10, 'string'),
+      jumpPath: ProtoField(11, 'string'),
+      iconUrl: ProtoField(12, 'string'),
+      shareOrigin: ProtoField(13, 'uint32'),
+      field14: ProtoField(14, 'uint32'),
+      templateId: ProtoField(15, 'string'),
+      field16: ProtoField(16, 'uint32'),
+      webUrl: ProtoField(17, 'string'),
+      field18: ProtoField(18, 'bytes'),
+      field19: ProtoField(19, {
+        field1: ProtoField(1, 'string'),
+        field2: ProtoField(2, 'string'),
+      }),
+      field20: ProtoField(20, 'string'),
+    }),
+  })
+
+  export const MiniAppAdaptShareResp = ProtoMessage.of({
+    retCode: ProtoField(2, 'int64', 'optional'),
+    errMsg: ProtoField(3, 'string', 'optional'),
+    body: ProtoField(4, {
+      jsonData: ProtoField(2, 'string', 'optional'),
+    }, 'optional'),
   })
 }

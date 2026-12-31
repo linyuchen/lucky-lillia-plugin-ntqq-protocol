@@ -7,12 +7,14 @@ import { decodeMessage } from '../../src/universal/utils'
 import { parseFriendAdded, parseFriendNudge, parseFriendRemoved } from '../../src/universal/event/friend'
 import {
   parseGroupAdminChanged,
+  parseGroupCall,
   parseGroupDisband,
   parseGroupEssenceChanged,
   parseGroupMemberCardChanged,
   parseGroupMemberTitleChanged,
   parseGroupMute,
   parseGroupNudge,
+  parseGroupOwnerChanged,
   parseGroupWholeMute,
   parsePinChanged,
   parseProfileLike,
@@ -340,6 +342,8 @@ describe('universal NTQQ nudge, friend, and notice event parsers', () => {
       await parseFriendRemoved(host, { uin: 20001, uid: 'u_1' }),
       await parseGroupDisband(host, { groupCode: 595858270, operatorUin: 10001, operatorUid: 'u_op' }),
       await parseGroupAdminChanged(host, { groupCode: 595858270, targetUin: 10002, targetUid: 'u_t', operatorUin: 10001, operatorUid: 'u_op', isSet: true }),
+      await parseGroupOwnerChanged(host, { groupCode: 595858270, oldOwnerUin: 10001, oldOwnerUid: 'u_old', newOwnerUin: 10002, newOwnerUid: 'u_new' }),
+      await parseGroupCall(host, { groupCode: 595858270, operatorUin: 10001, operatorUid: 'u_op', callType: 'voice', action: 'start', onlineCount: 1, memberUins: [10001] }),
       await parseGroupMute(host, { groupCode: 595858270, memberUin: 10002, memberUid: 'u_t', operatorUin: 10001, operatorUid: 'u_op', duration: 600 }),
       await parseGroupWholeMute(host, { groupCode: 595858270, operatorUin: 10001, operatorUid: 'u_op', isMute: true }),
       await parseGroupEssenceChanged(host, { groupCode: 595858270, msgId: '1', msgSeq: 777, msgRandom: 2, senderUin: 10002, senderUid: 'u_t', operatorUin: 10001, operatorUid: 'u_op', isSet: true }),
@@ -355,6 +359,8 @@ describe('universal NTQQ nudge, friend, and notice event parsers', () => {
       ['friend-deleted', undefined],
       ['guild-removed', 'ntqq/group-disband'],
       ['guild-member-updated', 'ntqq/group-admin-changed'],
+      ['guild-member-updated', 'ntqq/group-owner-changed'],
+      ['internal', 'ntqq/group-call'],
       ['internal', 'ntqq/group-mute'],
       ['internal', 'ntqq/group-whole-mute'],
       ['message-pinned', 'ntqq/group-essence-message-changed'],
@@ -366,9 +372,24 @@ describe('universal NTQQ nudge, friend, and notice event parsers', () => {
     ])
     expect(events[0]).toMatchObject({ type: 'friend-added', user: { id: '20001' }, friend: { user: { id: '20001' } } })
     expect(events[3].member?.roles).toEqual([{ id: '3', name: 'admin' }])
-    expect(events[6].message?.id).toBe('2|595858270|777')
-    expect(events[8].member?.nick).toBe('新名片')
-    expect(events[9].member?.title).toBe('龙王')
-    expect(events[10].user).toEqual({ id: '10003', name: '点赞侠' })
+    expect(events[4]).toMatchObject({
+      type: 'guild-member-updated',
+      user: { id: '10002' },
+      operator: { id: '10001' },
+      member: { user: { id: '10002' }, roles: [{ id: '4', name: 'owner' }] },
+      _type: 'ntqq/group-owner-changed',
+    })
+    expect(events[5]).toMatchObject({
+      type: 'internal',
+      guild: { id: '595858270' },
+      user: { id: '10001' },
+      operator: { id: '10001' },
+      _type: 'ntqq/group-call',
+      _data: { groupCode: 595858270, callType: 'voice', action: 'start', onlineCount: 1, memberUins: [10001] },
+    })
+    expect(events[8].message?.id).toBe('2|595858270|777')
+    expect(events[10].member?.nick).toBe('新名片')
+    expect(events[11].member?.title).toBe('龙王')
+    expect(events[12].user).toEqual({ id: '10003', name: '点赞侠' })
   })
 })

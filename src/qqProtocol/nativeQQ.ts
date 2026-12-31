@@ -252,7 +252,7 @@ export class NativeQQProtocol extends QQProtocolBase {
         if (size === payload.length || size === payload.length - 4) payload = payload.subarray(4)
       }
       data.data.pb = payload.toString('hex')
-      void this.ctx.parallel('qq/raw', { cmd: data.data.cmd, payload }).catch(error => this.logger.error('NativeQQ raw listener failed', error))
+      void this.emitRawPacket(data.data.cmd, payload).catch(error => this.logger.error('NativeQQ raw listener failed', error))
     }
     for (const listener of this.resListeners.values()) {
       try { listener(data) } catch (error) { this.logger.error('NativeQQ listener failed', error) }

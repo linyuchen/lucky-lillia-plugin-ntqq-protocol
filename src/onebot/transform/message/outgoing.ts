@@ -197,9 +197,6 @@ export async function transformOutgoingSegments(
         break
       case OB11MessageDataType.Music: {
         const musicCardSignUrl = readMusicCardSignUrl(ctx)
-        if (!musicCardSignUrl && !CARD_SIGN_URL) {
-          throw new Error('音乐卡片签名地址未配置')
-        }
         const { type } = segment.data
         if (!['qq', '163', 'kugou', 'kuwo', 'migu', 'custom'].includes(type)) {
           throw new Error(`不支持的音乐卡片 type ${type}`)
@@ -213,9 +210,24 @@ export async function transformOutgoingSegments(
           }
         }
         try {
-          // A music card service hands back a signed card; otherwise build an unsigned one for Core.sendMessage to
-          // have signed with every other card
-          const card = musicCardSignUrl ? await requestMusicCard(musicCardSignUrl, segment.data) : await buildMusicCard(segment.data)
+          // Prefer built-in self-signing; fall back to external musicCardSignUrl (or CARD_SIGN_URL) on failure.
+          let card: string
+          try {
+            const unsigned = await buildMusicCard(segment.data)
+            try {
+              card = await ctx.ntMsgApi.signCard(unsigned, peer)
+            } catch (e) {
+              if (!musicCardSignUrl && CARD_SIGN_URL) {
+                card = unsigned
+              } else {
+                throw e
+              }
+            }
+          } catch (e) {
+            if (!musicCardSignUrl) throw e
+            ctx.logger.warn(`音乐卡片内置自签失败，回退至外置签名服务：${(e as Error).message}`)
+            card = await requestMusicCard(musicCardSignUrl, segment.data)
+          }
           sendElements.push(SendElement.ark(card))
         } catch (e) {
           throw new Error(`生成音乐卡片失败：${(e as Error).message}`)

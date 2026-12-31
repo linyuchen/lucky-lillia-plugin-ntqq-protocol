@@ -4,6 +4,7 @@ import { getLogger } from '../../support/logger'
 import { AppInfo, DeviceInfo } from './appInfo'
 import { getActiveProfile, isMobileFamily } from './profiles'
 import { getCachedMobileDevice } from './mobile/device'
+import type { SyncCursor } from './syncCursor'
 
 function encodeVarint(value: number | bigint): Buffer {
   const bytes: number[] = []
@@ -110,30 +111,34 @@ function buildC2cMsgCookie(): Buffer {
   return Buffer.alloc(0)
 }
 
-export function buildSsoInfoSync(guid: Buffer, isFirstOnline: boolean = true): Buffer {
+export function buildSsoInfoSync(guid: Buffer, isFirstOnline: boolean = true, cursor?: SyncCursor | null): Buffer {
   const mobile = isMobileFamily(getActiveProfile().family)
   const now = BigInt(Math.floor(Date.now() / 1000))
+  const groupTime = cursor && cursor.groupLastMsgTime > 0
+    ? BigInt(Math.floor(cursor.groupLastMsgTime))
+    : (mobile ? now : 0n)
+  const c2cTime = cursor && cursor.c2cLastMsgTime > 0
+    ? BigInt(Math.floor(cursor.c2cLastMsgTime))
+    : (mobile ? now : 0n)
+
   const parts: Buffer[] = []
   // 1759 on real QQ 3.2.28 & mobile PoCs
   parts.push(protoVarintField(1, 1759))
   parts.push(protoVarintField(2, Math.floor(Math.random() * 0xFFFFFFFF)))
   parts.push(protoVarintField(4, 2))
-  parts.push(protoVarintField(5, mobile ? now : 0n))
+  parts.push(protoVarintField(5, groupTime))
 
-  const c2cSync = mobile
-    ? (() => {
-        const cookie = protoVarintField(1, now)
-        return Buffer.concat([
-          protoMessageField(1, cookie),
-          protoVarintField(2, now),
-          protoMessageField(3, cookie),
-        ])
-      })()
-    : Buffer.concat([
-        protoMessageField(1, buildC2cMsgCookie()),
-        protoVarintField(2, 0n),
-        protoMessageField(3, buildC2cMsgCookie()),
-      ])
+  const c2cCookie = cursor?.c2cCookieHex
+    ? Buffer.from(cursor.c2cCookieHex, 'hex')
+    : (c2cTime > 0n ? protoVarintField(1, c2cTime) : buildC2cMsgCookie())
+  const lastC2cCookie = cursor?.lastC2cCookieHex
+    ? Buffer.from(cursor.lastC2cCookieHex, 'hex')
+    : c2cCookie
+  const c2cSync = Buffer.concat([
+    protoMessageField(1, c2cCookie),
+    protoVarintField(2, c2cTime),
+    protoMessageField(3, lastC2cCookie),
+  ])
   parts.push(protoMessageField(6, c2cSync))
 
   // real QQ sends an empty f8
@@ -210,8 +215,8 @@ function decodeProtoLenDelim(data: Buffer, targetField: number): Buffer | null {
   return null
 }
 
-export async function registerOnline(client: DirectProtocolClient): Promise<string> {
-  const payload = buildSsoInfoSync(client.getGuid())
+export async function registerOnline(client: DirectProtocolClient, cursor?: SyncCursor | null): Promise<string> {
+  const payload = buildSsoInfoSync(client.getGuid(), true, cursor)
 
   const resp = await client.sendCommand(
     Cmd.Session.InfoSync,

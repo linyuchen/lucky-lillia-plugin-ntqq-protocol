@@ -340,10 +340,16 @@ export function GroupMixin<T extends abstract new (...args: any[]) => QQProtocol
     }
 
     /** operation: 1=accept, 2=reject, 3=ignore */
-    async handleGroupRequest(sequence: bigint, eventType: number, groupCode: number, operation: number, message = '', filtered = false) {
+    async handleGroupRequest(sequence: bigint, eventType: number, groupCode: number, operation: number, message = '', filtered = false, setBlacklist = false) {
       const body = Oidb.HandleGroupRequestReq.encode({
         operation,
-        body: { sequence, eventType, groupCode, message },
+        body: {
+          sequence,
+          eventType,
+          groupCode,
+          message,
+          ...(setBlacklist ? { setBlacklist: true } : {}),
+        },
       })
       const subCommand = filtered ? 2 : 1
       return await this.sendOidb(0x10c8, subCommand, body)
@@ -598,7 +604,7 @@ export interface GroupMixinMethods {
   setGroupMemberCard(groupCode: number, memberUid: string, card: string): Promise<{ errorCode: number; errorMsg: string; }>;
   setGroupMemberAdmin(groupCode: number, memberUid: string, isSet: boolean): Promise<{ errorCode: number; errorMsg: string; }>;
   leaveGroup(groupCode: number): Promise<{ errorCode: number; errorMsg: string; }>;
-  handleGroupRequest(sequence: bigint, eventType: number, groupCode: number, operation: number, message?: string, filtered?: boolean): Promise<{ errorCode: number; errorMsg: string; }>;
+  handleGroupRequest(sequence: bigint, eventType: number, groupCode: number, operation: number, message?: string, filtered?: boolean, setBlacklist?: boolean): Promise<{ errorCode: number; errorMsg: string; }>;
   setGroupEssence(groupCode: number, msgSequence: number, msgRandom: number, isAdd: boolean): Promise<{ readonly retMsg: string; readonly retCode: number; }>;
   setGroupReaction(groupCode: number, sequence: number, code: string, isAdd: boolean, type?: number): Promise<{ errorCode: number; errorMsg: string; }>;
   fetchGroupNotifies(count: number, filtered: boolean, startSequence?: bigint): Promise<{ readonly requests: { sequence: bigint; type: number; requestState: number; group: { groupCode: number; groupName: string; }; user1: { uid: string; nickName: string; }; user2: { uid: string; nickName: string; } | undefined; user3: { uid: string; nickName: string; } | undefined; time: number | undefined; comment: string | undefined; }[]; readonly newLatestSequence: bigint | undefined; }>;

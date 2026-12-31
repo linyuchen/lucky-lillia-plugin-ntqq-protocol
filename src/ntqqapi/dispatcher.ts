@@ -1,10 +1,21 @@
 import type { Context } from 'cordis'
 import { getLogger } from '../support/logger'
 import { Msg, Notify } from './proto'
-import { ChatType, ElementType, RawMessage, GroupNotificationType, RequestState, GroupMemberRole, MessageStyle } from './types'
+import {
+  ChatType,
+  ElementType,
+  RawMessage,
+  GroupNotificationType,
+  RequestState,
+  GroupMemberRole,
+  MessageStyle,
+  type GroupCallAction,
+  type GroupCallMediaType,
+} from './types'
 import { parseElements } from './helper/messageParsing'
 import { InferProtoModel } from '@saltify/typeproto'
 import { unzipSync } from 'node:zlib'
+import type { OfflineSync } from './offlineSync'
 
 const logger = getLogger('dispatcher')
 
@@ -34,14 +45,21 @@ const enum MsgType {
 
 const enum Event0x210Sub {
   FriendRequest = 35,
+  GroupAppUnread = 38,
   FriendRelatedOrPinChanged = 39,
   PttTransResult = 61,
   FriendRecall = 138,
   FriendSelfRecall = 139,
   FriendAdded = 179,
   GroupRemoved = 212,
+  GroupCallMemberUpdate = 278,
   FriendGrayTip = 290,
+  GroupCallInvite = 329,
 }
+
+const GROUP_VOICE_APP_ID = 1104651886n
+const GROUP_VIDEO_APP_ID = 23n
+const MAX_TRACKED_CALL_GROUPS = 4096
 
 const enum Event0x2DCSub {
   GroupMute = 12,
@@ -51,18 +69,27 @@ const enum Event0x2DCSub {
   GroupEssenceChange = 21,
 }
 
-export function registerDispatcher(ctx: Context) {
+interface GroupCallState {
+  onlineCount: number
+  membersKey: string
+}
+
+export function registerDispatcher(ctx: Context, offlineSync?: OfflineSync) {
+  const callStates = new Map<string, GroupCallState>()
+  const callEmitChains = new Map<string, Promise<void>>()
+
   ctx.on('qq/raw', ({ cmd, payload }) => {
     logger.debug(`cmd=${cmd} bodyLen=${payload.length} bodyHex=%h`, payload)
     try {
       switch (cmd) {
         case MSG_PUSH_CMD:
-          handleMsgPush(ctx, payload)
+          handleMsgPush(ctx, payload, offlineSync, callStates, callEmitChains)
           break
         case KICK_CMD:
           handleKickNT(ctx, payload)
           break
         case INFO_SYNC_PUSH_CMD:
+          offlineSync?.handleInfoSyncPush(payload)
           break
         case PUSH_PARAMS_CMD:
           // 多端在线参数推送，业务上不需要处理
@@ -77,7 +104,13 @@ export function registerDispatcher(ctx: Context) {
   })
 }
 
-function handleMsgPush(ctx: Context, payload: Buffer) {
+function handleMsgPush(
+  ctx: Context,
+  payload: Buffer,
+  offlineSync?: OfflineSync,
+  callStates?: Map<string, GroupCallState>,
+  callEmitChains?: Map<string, Promise<void>>,
+) {
   const pushMsg = Msg.PushMsg.decode(payload)
   const msg = Msg.Message.decode(pushMsg.message)
   logger.debug(`MsgPush msgType=${msg?.contentHead.msgType} subType=${msg?.contentHead.subType} fromUid=${msg?.routingHead?.fromUid ?? '?'} fromUin=${msg?.routingHead?.fromUin ?? '?'} groupCode=${msg?.routingHead?.group?.groupCode ?? '?'}`)
@@ -93,7 +126,7 @@ function handleMsgPush(ctx: Context, payload: Buffer) {
     case MsgType.TempMessage:
     case MsgType.PrivateRecord:
     case MsgType.PrivateFile:
-      handleChatMessage(ctx, msg, msgType, pushMsg.message)
+      handleChatMessage(ctx, msg, msgType, pushMsg.message, offlineSync)
       break
 
     case MsgType.GroupMemberIncrease:
@@ -109,7 +142,7 @@ function handleMsgPush(ctx: Context, payload: Buffer) {
       break
 
     case MsgType.Event0x210:
-      handle0x210(ctx, msg, subType)
+      handle0x210(ctx, msg, subType, callStates, callEmitChains)
       break
 
     case MsgType.Event0x2DC:
@@ -132,56 +165,118 @@ function handleMsgPush(ctx: Context, payload: Buffer) {
 }
 
 async function handleGroupAdminChange(ctx: Context, msg: InferProtoModel<typeof Msg.Message>) {
-  const content = msg.body?.msgContent
-  if (!content) return
-  const decoded = Notify.GroupAdminChange.decode(content)
-  const adminUid = decoded.isPromote ? decoded.body.extraEnable?.adminUid : decoded.body.extraDisable?.adminUid
-  if (!adminUid) return null
-  const group = await ctx.ntGroupApi.getGroup(decoded.groupCode, false)
-  ctx.parallel('nt/group-admin-changed', {
-    groupCode: decoded.groupCode,
-    targetUin: await ctx.ntUserApi.getUinByUid(adminUid),
-    targetUid: adminUid,
-    operatorUin: await ctx.ntUserApi.getUinByUid(group.ownerUid),
-    operatorUid: group.ownerUid,
-    isSet: decoded.isPromote
-  })
+  try {
+    const content = msg.body?.msgContent
+    if (!content) return
+    const decoded = Notify.GroupAdminChange.decode(content)
+    if (decoded.opType === 255) {
+      const change = decoded.body?.changeOwner
+      if (!change?.oldOwnerUid || !change?.newOwnerUid) return
+      const [oldOwnerUin, newOwnerUin] = await Promise.all([
+        ctx.ntUserApi.getUinByUid(change.oldOwnerUid),
+        ctx.ntUserApi.getUinByUid(change.newOwnerUid),
+      ])
+      ctx.parallel('nt/group-owner-changed', {
+        groupCode: decoded.groupCode,
+        oldOwnerUin,
+        oldOwnerUid: change.oldOwnerUid,
+        newOwnerUin,
+        newOwnerUid: change.newOwnerUid,
+      })
+      return
+    }
+    if (decoded.opType !== 0 && decoded.opType !== 1) return
+    const isSet = decoded.opType === 1
+    const adminUid = isSet ? decoded.body?.extraEnable?.adminUid : decoded.body?.extraDisable?.adminUid
+    if (!adminUid) return
+    const group = await ctx.ntGroupApi.getGroup(decoded.groupCode, false)
+    ctx.parallel('nt/group-admin-changed', {
+      groupCode: decoded.groupCode,
+      targetUin: await ctx.ntUserApi.getUinByUid(adminUid),
+      targetUid: adminUid,
+      operatorUin: await ctx.ntUserApi.getUinByUid(group.ownerUid),
+      operatorUid: group.ownerUid,
+      isSet,
+    })
+  } catch (e) {
+    ctx.logger.warn('GroupAdminChange parse error:', (e as Error).message)
+  }
+}
+
+function extractDecreaseOperatorUid(raw?: Buffer): string | undefined {
+  if (!raw || raw.length === 0) return undefined
+  const asText = raw.toString('utf8')
+  if (/^u_[A-Za-z0-9_-]{8,}$/.test(asText)) return asText
+  try {
+    const nested = Notify.GroupMemberDecreaseOperator.decode(raw)
+    const uid = nested.body?.uid
+    if (uid && /^u_[A-Za-z0-9_-]{8,}$/.test(uid)) return uid
+  } catch {
+    // Fall through to flat field-1 check
+  }
+  const flatMatch = raw.toString('latin1').match(/(u_[A-Za-z0-9_-]{8,})/)
+  return flatMatch?.[1]
+}
+
+async function resolveGroupMemberUin(ctx: Context, groupCode: number, uid: string): Promise<number> {
+  if (!uid) return 0
+  const uin = await ctx.ntUserApi.getUinByUid(uid).catch(() => 0)
+  if (uin > 0) return uin
+  const cached = await ctx.ntGroupApi?.getGroupMemberByUid(groupCode, uid, false).catch(() => undefined)
+  return cached?.uin ?? 0
 }
 
 async function handleGroupMemberDecrease(ctx: Context, msg: InferProtoModel<typeof Msg.Message>) {
   const content = msg.body?.msgContent
   if (!content) return
   const decoded = Notify.GroupMemberChange.decode(content)
-  let adminUin
-  let adminUid
-  if (decoded.adminUid) {
-    const adminUidMatch = decoded.adminUid.match(/\x18([^\x18\x10]+)\x10/)
-    if (adminUidMatch) {
-      adminUid = adminUidMatch[1]
-      adminUin = await ctx.ntUserApi.getUinByUid(adminUid)
-    }
-  }
+  if (!decoded.groupCode) return
+
+  const adminUid = extractDecreaseOperatorUid(decoded.adminUid)
+  const resolvedAdminUin = adminUid ? await resolveGroupMemberUin(ctx, decoded.groupCode, adminUid) : 0
+  const adminUin = resolvedAdminUin > 0 ? resolvedAdminUin : undefined
+
   if (decoded.type === 129) {
     ctx.parallel('nt/group-disband', {
       groupCode: decoded.groupCode,
       operatorUin: adminUin!,
       operatorUid: adminUid!
     })
-  } else {
-    ctx.parallel('nt/group-member-removed', {
-      groupCode: decoded.groupCode,
-      memberUin: await ctx.ntUserApi.getUinByUid(decoded.memberUid),
-      memberUid: decoded.memberUid,
-      operatorUin: adminUin,
-      operatorUid: adminUid
-    })
+    return
   }
+
+  // 3 = self kicked, 130 = member voluntarily left, 131 = member kicked
+  if (decoded.type !== 3 && decoded.type !== 130 && decoded.type !== 131) {
+    logger.debug(`GroupMemberDecrease ignored unknown type=${decoded.type} group=${decoded.groupCode}`)
+    return
+  }
+
+  const memberUid = decoded.memberUid || (decoded.type === 3 ? ctx.qqProtocol.selfInfo.uid : '')
+  if (!memberUid) {
+    logger.debug(`GroupMemberDecrease missing memberUid type=${decoded.type} group=${decoded.groupCode}`)
+    return
+  }
+
+  const memberUin = await resolveGroupMemberUin(ctx, decoded.groupCode, memberUid)
+  if (!memberUin) {
+    logger.warn(`GroupMemberDecrease unresolved memberUin type=${decoded.type} group=${decoded.groupCode} uid=${memberUid}`)
+    return
+  }
+
+  ctx.parallel('nt/group-member-removed', {
+    groupCode: decoded.groupCode,
+    memberUin,
+    memberUid,
+    operatorUin: adminUin,
+    operatorUid: adminUid
+  })
 }
 
 async function handleGroupMemberIncrease(ctx: Context, msg: InferProtoModel<typeof Msg.Message>) {
   const content = msg.body?.msgContent
   if (!content) return
   const decoded = Notify.GroupMemberChange.decode(content)
+  const adminUid = decoded.adminUid ? decoded.adminUid.toString('utf8') : ''
   if (decoded.memberUid === ctx.qqProtocol.selfInfo.uid && decoded.type === 131) {
     ctx.parallel('nt/group-added', {
       groupCode: decoded.groupCode
@@ -192,16 +287,16 @@ async function handleGroupMemberIncrease(ctx: Context, msg: InferProtoModel<type
       groupCode: decoded.groupCode,
       memberUin: await ctx.ntUserApi.getUinByUid(decoded.memberUid),
       memberUid: decoded.memberUid,
-      operatorUin: await ctx.ntUserApi.getUinByUid(decoded.adminUid),
-      operatorUid: decoded.adminUid
+      operatorUin: adminUid ? await ctx.ntUserApi.getUinByUid(adminUid) : 0,
+      operatorUid: adminUid
     })
   } else if (decoded.type === 131) {
     ctx.parallel('nt/group-member-added', {
       groupCode: decoded.groupCode,
       memberUin: await ctx.ntUserApi.getUinByUid(decoded.memberUid),
       memberUid: decoded.memberUid,
-      invitorUin: await ctx.ntUserApi.getUinByUid(decoded.adminUid),
-      invitorUid: decoded.adminUid
+      invitorUin: adminUid ? await ctx.ntUserApi.getUinByUid(adminUid) : 0,
+      invitorUid: adminUid
     })
   }
 }
@@ -226,13 +321,23 @@ function handleKickNT(ctx: Context, payload: Buffer) {
   })
 }
 
-function handle0x210(ctx: Context, msg: InferProtoModel<typeof Msg.Message>, subType: number) {
+function handle0x210(
+  ctx: Context,
+  msg: InferProtoModel<typeof Msg.Message>,
+  subType: number,
+  callStates?: Map<string, GroupCallState>,
+  callEmitChains?: Map<string, Promise<void>>,
+) {
   const content = msg.body?.msgContent
   if (!content) return
 
   switch (subType) {
     case Event0x210Sub.FriendRequest:
       handleFriendRequest(ctx, msg, content)
+      break
+
+    case Event0x210Sub.GroupAppUnread:
+      handleGroupAppUnread(ctx, content, callStates ?? new Map(), callEmitChains ?? new Map())
       break
 
     case Event0x210Sub.FriendRecall:
@@ -256,9 +361,255 @@ function handle0x210(ctx: Context, msg: InferProtoModel<typeof Msg.Message>, sub
       handleGroupRemoved(ctx, content)
       break
 
+    case Event0x210Sub.GroupCallMemberUpdate:
+      handleGroupCallMemberUpdate(ctx, content)
+      break
+
     case Event0x210Sub.FriendAdded:
       handleFriendAdded(ctx, msg, content)
       break
+
+    case Event0x210Sub.GroupCallInvite:
+      handleGroupCallInvite(ctx, content)
+      break
+  }
+}
+
+interface ParsedGroupVoiceTlv {
+  groupId?: number
+  onlineCount?: number
+  expireTimestamp?: number
+  memberUins?: number[]
+}
+
+/** Big-Endian TLV format parsed by AVSDK ParseTlvExtBuffer2: [u16 count][u16 tag, u16 len, value]... */
+function parseGroupVoiceTlv(buf: Buffer): ParsedGroupVoiceTlv {
+  const result: ParsedGroupVoiceTlv = {}
+  if (buf.length < 2) return result
+  const count = buf.readUInt16BE(0)
+  let offset = 2
+  for (let i = 0; i < count; i++) {
+    if (offset + 4 > buf.length) break
+    const tag = buf.readUInt16BE(offset)
+    const len = buf.readUInt16BE(offset + 2)
+    offset += 4
+    if (offset + len > buf.length) break
+    if (tag === 1 && len >= 4) {
+      result.groupId = buf.readUInt32BE(offset)
+    } else if (tag === 2 && len >= 4) {
+      result.onlineCount = buf.readUInt32BE(offset)
+    } else if (tag === 3 && len >= 4) {
+      result.expireTimestamp = buf.readUInt32BE(offset)
+    } else if (tag === 4) {
+      const entries = Math.floor(len / 8)
+      const uins: number[] = []
+      for (let j = 0; j < entries; j++) {
+        const uin = Number(buf.readBigUInt64BE(offset + j * 8))
+        if (uin > 0) uins.push(uin)
+      }
+      result.memberUins = uins
+    }
+    offset += len
+  }
+  return result
+}
+
+function nextGroupCallAction(
+  callStates: Map<string, GroupCallState>,
+  key: string,
+  onlineCount: number,
+  memberUins: number[],
+): GroupCallAction | null {
+  const membersKey = [...new Set(memberUins)].sort((a, b) => a - b).join(',')
+  const prev = callStates.get(key)
+  // Ignore server heartbeat/retransmit pushes when neither count nor member set changed
+  if (prev && prev.onlineCount === onlineCount && prev.membersKey === membersKey) {
+    return null
+  }
+  if (!prev && callStates.size >= MAX_TRACKED_CALL_GROUPS) {
+    const oldest = callStates.keys().next().value
+    if (oldest !== undefined) callStates.delete(oldest)
+  }
+  callStates.set(key, { onlineCount, membersKey })
+  if (onlineCount === 0) {
+    return 'end'
+  }
+  return !prev || prev.onlineCount === 0 ? 'start' : 'member_change'
+}
+
+function enqueueGroupCallEmit(
+  callEmitChains: Map<string, Promise<void>>,
+  key: string,
+  task: () => Promise<void>,
+) {
+  // Preserve arrival order (e.g. rapid start -> end bursts) while resolving operatorUid asynchronously
+  const prev = callEmitChains.get(key) ?? Promise.resolve()
+  const next = prev.then(task)
+  callEmitChains.set(key, next)
+  void next.finally(() => {
+    if (callEmitChains.get(key) === next) {
+      callEmitChains.delete(key)
+    }
+  })
+}
+
+function handleGroupAppUnread(
+  ctx: Context,
+  content: Buffer,
+  callStates: Map<string, GroupCallState>,
+  callEmitChains: Map<string, Promise<void>>,
+) {
+  try {
+    const decoded = Notify.GroupAppUnread.decode(content)
+    for (const item of decoded.updates ?? []) {
+      const appId = item.appIdWrap?.appId
+      if (appId !== GROUP_VOICE_APP_ID && appId !== GROUP_VIDEO_APP_ID) continue
+
+      const notify = item.appTipNotify
+      const appContent = notify?.appNotifyContent
+      const contentMembers = (appContent?.members ?? [])
+        .map(m => Number(m.uin))
+        .filter(uin => uin > 0)
+
+      if (appId === GROUP_VOICE_APP_ID) {
+        const tlv = notify?.extBuffer ? parseGroupVoiceTlv(notify.extBuffer) : {}
+        const groupCode = Number(item.groupCode) || tlv.groupId || 0
+        if (!groupCode) continue
+
+        const memberUins = tlv.memberUins && tlv.memberUins.length > 0 ? tlv.memberUins : contentMembers
+        const onlineCount = appContent?.onlineCount ?? tlv.onlineCount ?? memberUins.length
+        const key = `${groupCode}:voice`
+        const action = nextGroupCallAction(callStates, key, onlineCount, memberUins)
+        if (!action) continue
+        const operatorUin = action === 'start' && memberUins.length > 0 ? memberUins[0] : 0
+
+        enqueueGroupCallEmit(callEmitChains, key, async () => {
+          const operatorUid = operatorUin
+            ? await ctx.ntUserApi.getUidByUin(operatorUin, groupCode).catch(() => '')
+            : ''
+          ctx.parallel('nt/group-call', {
+            groupCode,
+            operatorUin,
+            operatorUid,
+            callType: 'voice',
+            action,
+            onlineCount,
+            memberUins,
+          })
+        })
+      } else {
+        const groupCode = Number(item.groupCode)
+        if (!groupCode) continue
+
+        let roomId: string | undefined
+        if (notify?.extBuffer && notify.extBuffer.length > 0) {
+          try {
+            const ext = Notify.GroupVideoRoomExt.decode(notify.extBuffer)
+            if (ext.roomId && ext.roomId !== 0n) {
+              roomId = ext.roomId.toString()
+            }
+          } catch {
+            // extBuffer can be empty or non-room metadata on some video updates
+          }
+        }
+        const memberUins = contentMembers
+        const onlineCount = appContent?.onlineCount ?? 0
+        const key = `${groupCode}:video`
+        const action = nextGroupCallAction(callStates, key, onlineCount, memberUins)
+        if (!action) continue
+        const operatorUin = action === 'start' && memberUins.length > 0 ? memberUins[0] : 0
+
+        enqueueGroupCallEmit(callEmitChains, key, async () => {
+          const operatorUid = operatorUin
+            ? await ctx.ntUserApi.getUidByUin(operatorUin, groupCode).catch(() => '')
+            : ''
+          ctx.parallel('nt/group-call', {
+            groupCode,
+            operatorUin,
+            operatorUid,
+            callType: 'video',
+            action,
+            ...(roomId ? { roomId } : {}),
+            onlineCount,
+            memberUins,
+          })
+        })
+      }
+    }
+  } catch (e) {
+    ctx.logger.warn('GroupAppUnread parse error:', (e as Error).message)
+  }
+}
+
+async function handleGroupCallInvite(ctx: Context, content: Buffer) {
+  try {
+    const decoded = Notify.GroupCallInvite.decode(content)
+    const groupCode = Number(decoded.relationId ?? 0n)
+    // relationType: 1 = group, 3 = C2C; only emit group call invites
+    if (!groupCode || decoded.relationType === 3) return
+
+    // videoMsgType: 2 = video, 0/omitted = unknown, other non-zero (e.g. 1) = voice
+    const callType: GroupCallMediaType = decoded.videoMsgType === 2
+      ? 'video'
+      : !decoded.videoMsgType
+        ? 'unknown'
+        : 'voice'
+    const operatorUin = Number(decoded.fromUin ?? 0n)
+    const operatorUid = operatorUin
+      ? await ctx.ntUserApi.getUidByUin(operatorUin, groupCode).catch(() => '')
+      : ''
+    const roomId = decoded.roomId ? String(decoded.roomId) : undefined
+
+    ctx.parallel('nt/group-call', {
+      groupCode,
+      operatorUin,
+      operatorUid,
+      callType,
+      action: 'invite',
+      ...(roomId ? { roomId } : {}),
+    })
+  } catch (e) {
+    ctx.logger.warn('GroupCallInvite parse error:', (e as Error).message)
+  }
+}
+
+async function handleGroupCallMemberUpdate(ctx: Context, content: Buffer) {
+  try {
+    const decoded = Notify.GroupCallMemberUpdate.decode(content)
+    const groupCode = Number(decoded.groupId ?? 0n)
+    if (!groupCode) return
+
+    const action: GroupCallAction = decoded.eventType === 1
+      ? 'invite'
+      : decoded.eventType === 3
+        ? 'end'
+        : 'member_change'
+    const roomId = decoded.roomId && decoded.roomId !== 0n ? decoded.roomId.toString() : undefined
+
+    const uids = [
+      ...(decoded.join ?? []).map(m => m.uid),
+      ...(decoded.quit ?? []).map(m => m.uid),
+    ].filter(Boolean)
+    const resolved = await Promise.all(uids.map(async (uid) => {
+      try {
+        return await ctx.ntUserApi.getUinByUid(uid)
+      } catch {
+        return 0
+      }
+    }))
+    const memberUins = [...new Set(resolved.filter(uin => uin > 0))]
+
+    ctx.parallel('nt/group-call', {
+      groupCode,
+      operatorUin: 0,
+      operatorUid: '',
+      callType: 'unknown',
+      action,
+      ...(roomId ? { roomId } : {}),
+      memberUins,
+    })
+  } catch (e) {
+    ctx.logger.warn('GroupCallMemberUpdate parse error:', (e as Error).message)
   }
 }
 
@@ -689,12 +1040,15 @@ async function handleGroupInvitation(ctx: Context, msg: InferProtoModel<typeof M
   }
 }
 
-function handleChatMessage(ctx: Context, msg: InferProtoModel<typeof Msg.Message>, msgType: number, payload: Buffer) {
+export function recordChatMessageMeta(ctx: Context, msg: InferProtoModel<typeof Msg.Message>, msgType: number) {
   const routingHead = msg.routingHead
-  ctx.store.addUix([{
-    uid: routingHead.fromUid,
-    uin: routingHead.fromUin
-  }]).catch(e => ctx.logger.warn(e))
+  if (!routingHead) return
+  if (routingHead.fromUid && routingHead.fromUin) {
+    ctx.store.addUix([{
+      uid: routingHead.fromUid,
+      uin: routingHead.fromUin
+    }]).catch(e => ctx.logger.warn(e))
+  }
   if (msgType === MsgType.TempMessage) {
     let peerUid
     if (routingHead.fromUid === ctx.qqProtocol.selfInfo.uid && routingHead.toUid) {
@@ -702,11 +1056,25 @@ function handleChatMessage(ctx: Context, msg: InferProtoModel<typeof Msg.Message
     } else {
       peerUid = routingHead.fromUid
     }
-    ctx.store.addTempChatInfo({
-      peerUid,
-      groupCode: routingHead.c2c.fromTinyId
-    }).catch(e => ctx.logger.warn(e))
-  } else if (msgType === MsgType.PrivateMessage) {
+    if (peerUid && routingHead.c2c?.fromTinyId) {
+      ctx.store.addTempChatInfo({
+        peerUid,
+        groupCode: routingHead.c2c.fromTinyId
+      }).catch(e => ctx.logger.warn(e))
+    }
+  }
+}
+
+function handleChatMessage(
+  ctx: Context,
+  msg: InferProtoModel<typeof Msg.Message>,
+  msgType: number,
+  payload: Buffer,
+  offlineSync?: OfflineSync,
+) {
+  const routingHead = msg.routingHead
+  recordChatMessageMeta(ctx, msg, msgType)
+  if (msgType === MsgType.PrivateMessage) {
     if (msg.body?.richText.elems[0]?.lightApp) {
       const { data } = msg.body.richText.elems[0].lightApp
       const json = unzipSync(data.subarray(1)).toString()
@@ -756,6 +1124,10 @@ function handleChatMessage(ctx: Context, msg: InferProtoModel<typeof Msg.Message
   }
   const rawMessage = convertToRawMessage(msg, payload.toString('hex'), ctx.qqProtocol.selfInfo.uid)
   if (!rawMessage) return
+  if (offlineSync && !offlineSync.recordLiveMessage(rawMessage)) {
+    logger.debug(`skip duplicated live MsgPush msgId=${rawMessage.msgId} seq=${rawMessage.msgSeq}`)
+    return
+  }
   {
     const elemSummary = rawMessage.elements.map(e => `type=${e.elementType}` + (e.fileElement ? ` file=${e.fileElement.fileName}` : '') + (e.textElement ? ` text="${e.textElement.content?.slice(0, 30)}"` : '')).join(', ')
     logger.debug(`convertedRawMsg msgId=${rawMessage.msgId} chatType=${rawMessage.chatType} peerUin=${rawMessage.peerUin} senderUin=${rawMessage.senderUin} elementsLen=${rawMessage.elements.length} [${elemSummary}]`)

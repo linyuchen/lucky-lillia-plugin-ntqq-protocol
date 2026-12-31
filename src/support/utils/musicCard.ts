@@ -30,12 +30,112 @@ interface Song {
   musicUrl: string
 }
 
-const PLATFORMS: Record<MusicPlatform, { appid: number; tag: string }> = {
-  qq: { appid: 100497308, tag: 'QQ音乐' },
-  '163': { appid: 100495085, tag: '网易云音乐' },
-  kugou: { appid: 205141, tag: '酷狗音乐' },
-  kuwo: { appid: 100243533, tag: '酷我音乐' },
-  migu: { appid: 1101053067, tag: '咪咕音乐' },
+export interface MusicPlatformInfo {
+  appid: number
+  tag: string
+  packageName: string
+  signature: string
+}
+
+export const MUSIC_PLATFORMS: Record<MusicPlatform, MusicPlatformInfo> = {
+  qq: {
+    appid: 100497308,
+    tag: 'QQ音乐',
+    packageName: 'com.tencent.qqmusic',
+    signature: 'cbd27cd7c861227d013a25b2d10f0799',
+  },
+  '163': {
+    appid: 100495085,
+    tag: '网易云音乐',
+    packageName: 'com.netease.cloudmusic',
+    signature: 'da6b069da1e2982db3e386233f68d76d',
+  },
+  kugou: {
+    appid: 205141,
+    tag: '酷狗音乐',
+    packageName: 'com.kugou.android',
+    signature: 'fe4a24d80fcf253a00676a808f62c2c6',
+  },
+  kuwo: {
+    appid: 100243533,
+    tag: '酷我音乐',
+    packageName: 'cn.kuwo.player',
+    signature: 'bf9ff4ffb4c558a34ee3fd52c223ebf5',
+  },
+  migu: {
+    appid: 1101053067,
+    tag: '咪咕音乐',
+    packageName: 'cmccwm.mobilemusic',
+    signature: '6cdc72a439cef99a3418d2a78aa28c73',
+  },
+}
+
+const PLATFORMS = MUSIC_PLATFORMS
+
+export interface ParsedMusicShare {
+  platform: MusicPlatform
+  appId: number
+  packageName: string
+  signature: string
+  title: string
+  summary: string
+  brief: string
+  url: string
+  pictureUrl: string
+  musicUrl: string
+}
+
+/**
+ * Extracts `OidbSvc.0xb77_9` share parameters from an unsigned music card Ark JSON.
+ * Returns `null` for non-music cards or cards that already carry a server signature token.
+ */
+export function parseUnsignedMusicCard(json: string): ParsedMusicShare | null {
+  if (hasCardToken(json)) return null
+  let parsed: any
+  try {
+    parsed = JSON.parse(json)
+  } catch {
+    return null
+  }
+  const music = parsed?.meta?.music
+  if (!music || typeof music !== 'object') return null
+  if (parsed?.app && parsed.app !== 'com.tencent.music.lua' && parsed?.view !== 'music') return null
+
+  const rawAppId = Number(music.appid ?? parsed?.extra?.appid)
+  const customPkg = typeof (music.android_pkg_name ?? parsed?.extra?.android_pkg_name ?? parsed?.extra?.packageName) === 'string'
+    ? String(music.android_pkg_name ?? parsed?.extra?.android_pkg_name ?? parsed?.extra?.packageName).trim()
+    : ''
+  const customSig = typeof (music.android_signature ?? parsed?.extra?.android_signature ?? parsed?.extra?.signature) === 'string'
+    ? String(music.android_signature ?? parsed?.extra?.android_signature ?? parsed?.extra?.signature).trim().toLowerCase()
+    : ''
+  const hasCustomIdentity = rawAppId > 0 && !!customPkg && /^[0-9a-f]{32}$/.test(customSig)
+  const matched = (Object.entries(MUSIC_PLATFORMS) as [MusicPlatform, MusicPlatformInfo][])
+    .find(([, info]) => info.appid === rawAppId)
+  const [platform, info] = matched ?? (['qq', MUSIC_PLATFORMS.qq] as const)
+
+  const title = typeof music.title === 'string' ? music.title.trim() : ''
+  const url = typeof music.jumpUrl === 'string' ? music.jumpUrl.trim() : ''
+  if (!title || !url) return null
+
+  const summary = typeof music.desc === 'string' ? music.desc : ''
+  const brief = typeof parsed?.prompt === 'string' && parsed.prompt.trim()
+    ? parsed.prompt.trim()
+    : `[分享]${title}`
+  const pictureUrl = typeof music.preview === 'string' ? music.preview : ''
+  const musicUrl = typeof music.musicUrl === 'string' ? music.musicUrl : ''
+
+  return {
+    platform,
+    appId: hasCustomIdentity ? rawAppId : info.appid,
+    packageName: hasCustomIdentity ? customPkg : info.packageName,
+    signature: hasCustomIdentity ? customSig : info.signature,
+    title,
+    summary,
+    brief,
+    url,
+    pictureUrl,
+    musicUrl,
+  }
 }
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0' }

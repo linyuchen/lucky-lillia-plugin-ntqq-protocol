@@ -384,6 +384,119 @@ export function MessageMixin<T extends abstract new (...args: any[]) => QQProtoc
       const oidbRespBody = Oidb.Base.decode(Buffer.from(res.pb, 'hex')).body
       return Oidb.SetInputStatusResp.decode(oidbRespBody)
     }
+
+    /** OidbSvc.0xb77_9 - Mint a signed music/share Ark card via QQ's share service. */
+    async shareMusic0xb77(opts: {
+      appId: number
+      packageName: string
+      signature: string
+      sendType: number
+      recvUin: number
+      title: string
+      summary?: string
+      brief?: string
+      url: string
+      pictureUrl?: string
+      musicUrl?: string
+      recvGuildId?: number
+    }) {
+      const msgSeq = BigInt(randomBytes(4).readUInt32BE(0))
+      const msgStyle = opts.musicUrl ? 4 : 0
+      const body = Oidb.ShareMusic0xb77Req.encode({
+        appId: BigInt(opts.appId),
+        appType: 1,
+        msgStyle,
+        clientInfo: {
+          platform: 1,
+          sdkVersion: '0.0.0',
+          androidPackageName: opts.packageName,
+          androidSignature: opts.signature,
+        },
+        extInfo: {
+          customFeatureId: [],
+          msgSeq,
+        },
+        sendType: opts.sendType,
+        recvUin: BigInt(opts.recvUin),
+        richMsgBody: {
+          title: opts.title,
+          summary: opts.summary || '',
+          brief: opts.brief || `[分享]${opts.title}`,
+          url: opts.url,
+          pictureUrl: opts.pictureUrl || '',
+          musicUrl: opts.musicUrl || '',
+        },
+        ...(opts.recvGuildId ? { recvGuildId: BigInt(opts.recvGuildId) } : {}),
+      })
+      const data = Oidb.Base.encode({ command: 0xb77, subCommand: 9, body })
+      const res = await this.sendPB(Cmd.Message.ShareMusic, data)
+      const decoded = Oidb.Base.decode(Buffer.from(res.pb, 'hex'))
+      let wording = ''
+      let developMsg = ''
+      if (decoded.body?.length) {
+        try {
+          const rsp = Oidb.ShareMusic0xb77Resp.decode(decoded.body)
+          wording = rsp.wording ?? ''
+          developMsg = rsp.developMsg ?? ''
+        } catch {}
+      }
+      return {
+        errorCode: decoded.errorCode,
+        errorMsg: decoded.errorMsg || wording || developMsg,
+        wording,
+        developMsg,
+        msgSeq,
+      }
+    }
+
+    /**
+     * Mints a signed `com.tencent.miniapp_01` large-image Ark card synchronously via
+     * `LightAppSvc.mini_app_share.AdaptShareInfo`. Works for any registered QQ MiniApp appId
+     * without producing self-C2C echo messages.
+     */
+    async adaptMiniAppShare(opts: {
+      appId: string
+      title: string
+      desc: string
+      coverUrl?: string
+      jumpPath?: string
+      iconUrl?: string
+      webUrl: string
+    }) {
+      const payload = Oidb.MiniAppAdaptShareReq.encode({
+        qua: 'V1_PC_MINISDK_99.99.99_1_APP_A',
+        body: {
+          ext: { field2: Buffer.alloc(0) },
+          appId: opts.appId,
+          title: opts.title,
+          desc: opts.desc,
+          timestampMs: BigInt(Date.now()),
+          field6: 1,
+          field7: 1,
+          field8: 0,
+          coverUrl: opts.coverUrl || '',
+          field10: '',
+          jumpPath: opts.jumpPath || 'pages/index/index',
+          iconUrl: opts.iconUrl || '',
+          shareOrigin: 3,
+          field14: 0,
+          templateId: 'cfc5f7b05b44b5956502edaecf9d2240',
+          field16: 0,
+          webUrl: opts.webUrl,
+          field18: Buffer.alloc(0),
+          field19: { field1: '', field2: '' },
+          field20: '',
+        },
+      })
+      const res = await this.sendPB(Cmd.Message.MiniAppAdaptShare, payload)
+      const decoded = Oidb.MiniAppAdaptShareResp.decode(Buffer.from(res.pb, 'hex'))
+      const retCode = Number(decoded.retCode ?? 0n)
+      return {
+        retCode,
+        errMsg: decoded.errMsg ?? '',
+        jsonData: decoded.body?.jsonData ?? '',
+      }
+    }
   }
   return Mixed
 }
@@ -410,4 +523,27 @@ export interface MessageMixinMethods {
   fetchMsgEmojiLikes(groupCode: number, msgSeq: number, emojiCode: string, count: number, cookie: string): Promise<{ readonly users: { uin: number; }[]; readonly cookie: string; readonly isLastPage: boolean; readonly isFirstPage: boolean; }>;
   reportMessageRead(chatType: number, peerUid: string, startSequence: number): Promise<{ readonly retCode: number; readonly retMsg: string; }>;
   setInputStatus(toUid: string, eventType: number): Promise<{ readonly body: { retCode: number; }; }>;
+  shareMusic0xb77(opts: {
+    appId: number;
+    packageName: string;
+    signature: string;
+    sendType: number;
+    recvUin: number;
+    title: string;
+    summary?: string;
+    brief?: string;
+    url: string;
+    pictureUrl?: string;
+    musicUrl?: string;
+    recvGuildId?: number;
+  }): Promise<{ errorCode: number; errorMsg: string; wording: string; developMsg: string; msgSeq: bigint; }>;
+  adaptMiniAppShare(opts: {
+    appId: string;
+    title: string;
+    desc: string;
+    coverUrl?: string;
+    jumpPath?: string;
+    iconUrl?: string;
+    webUrl: string;
+  }): Promise<{ retCode: number; errMsg: string; jsonData: string; }>;
 }

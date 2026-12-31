@@ -4,6 +4,11 @@ export interface MessageCreatedEvent {
   message: RawMessage
 }
 
+export interface OfflineMessageCreatedEvent {
+  message: RawMessage
+  self: boolean
+}
+
 export interface MessageDeletedEvent {
   chatType: ChatType
   peerUin: number
@@ -89,6 +94,28 @@ export interface GroupAdminChangedEvent {
   operatorUin: number
   operatorUid: string
   isSet: boolean
+}
+
+export interface GroupOwnerChangedEvent {
+  groupCode: number
+  oldOwnerUin: number
+  oldOwnerUid: string
+  newOwnerUin: number
+  newOwnerUid: string
+}
+
+export type GroupCallMediaType = 'voice' | 'video' | 'unknown'
+export type GroupCallAction = 'start' | 'invite' | 'member_change' | 'end'
+
+export interface GroupCallEvent {
+  groupCode: number
+  operatorUin: number
+  operatorUid: string
+  callType: GroupCallMediaType
+  action: GroupCallAction
+  roomId?: string
+  onlineCount?: number
+  memberUins?: number[]
 }
 
 export interface GroupMessageReactionEvent {
